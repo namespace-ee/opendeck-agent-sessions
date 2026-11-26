@@ -18,6 +18,14 @@ CLAUDE=$(command -v claude || echo "$HOME/.local/bin/claude")
 [ -p "$FIFO" ] || { rm -f "$FIFO"; mkfifo -m 600 "$FIFO"; }
 exec 3<>"$FIFO" # held open read-write: hook writers never block while we live
 
+# Exit when the plugin goes away: our stdin is the plugin's pipe through `sbx exec -i`, so it reaches
+# EOF when the plugin exits or is killed. Without this an orphaned watcher would keep the sandbox
+# awake forever.
+main=$$
+exec 4<&0 # a background job's stdin is /dev/null in a non-interactive shell; keep the real one on fd 4
+{ cat <&4 >/dev/null; kill -TERM "$main" 2>/dev/null; } &
+trap 'exit 0' TERM
+
 prev=""
 emit() {
 	local cur

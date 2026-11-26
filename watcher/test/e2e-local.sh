@@ -10,7 +10,7 @@ cleanup() { [ -n "${WP:-}" ] && kill "$WP" 2>/dev/null; [ -n "${ID:-}" ] && { cl
 trap cleanup EXIT
 
 CLAUDE_SETTINGS=$T/settings.json bash -c "$(cat "$HERE/install-hooks.sh")" install-hooks install >/dev/null
-bash -c "$(cat "$HERE/deck-watch.sh")" > "$OUT" 2>&1 & WP=$!
+bash -c "$(cat "$HERE/deck-watch.sh")" > "$OUT" 2>&1 < <(sleep 3600) & WP=$! # stdin must stay open: EOF = plugin gone
 sleep 1
 cd "${DECK_E2E_CWD:-/mnt/sandbox}" # claude --bg needs a trusted workspace
 ID=$(claude --bg --settings "$T/settings.json" --model haiku -n deck-e2e "Reply with the single word ok." | head -1 | awk '{print $3}')

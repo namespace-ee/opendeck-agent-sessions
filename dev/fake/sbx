@@ -5,6 +5,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 echo "sbx $*" | head -c 200 >> "${DECK_FAKE_LOG:-/dev/null}"; echo >> "${DECK_FAKE_LOG:-/dev/null}"
 case "$1" in
 ls) printf '[{"name":"local","id":"x","agent":"shell","status":"%s","last_used_at":"%s","workspaces":[],"created_at":"x"}]\n' "${DECK_FAKE_STATUS:-running}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
-exec) shift; while [[ "${1:-}" == -* ]]; do shift; done; shift; PATH="$here:$PATH" exec "$@" ;;
+exec)
+	shift; while [[ "${1:-}" == -* ]]; do shift; done; shift
+	# DECK_FAKE_REAL_CLAUDE=1: run against the real claude (local sessions) instead of the fake one
+	if [ "${DECK_FAKE_REAL_CLAUDE:-}" = 1 ]; then exec "$@"; else PATH="$here:$PATH" exec "$@"; fi ;;
 *) echo "fake sbx: unsupported: $*" >&2; exit 2 ;;
 esac

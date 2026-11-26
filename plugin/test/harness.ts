@@ -21,12 +21,17 @@ export class FakeOpenDeck {
 	stderr = "";
 	private waiters: Array<() => void> = [];
 
-	constructor(
-		readonly pluginDir: string,
-		readonly pluginUUID: string,
-		readonly env: NodeJS.ProcessEnv,
-		readonly initialSettings: Record<string, unknown> = {},
-	) {}
+	readonly pluginDir: string;
+	readonly pluginUUID: string;
+	readonly env: NodeJS.ProcessEnv;
+	readonly initialSettings: Record<string, unknown>;
+
+	constructor(pluginDir: string, pluginUUID: string, env: NodeJS.ProcessEnv, initialSettings: Record<string, unknown> = {}) {
+		this.pluginDir = pluginDir;
+		this.pluginUUID = pluginUUID;
+		this.env = env;
+		this.initialSettings = initialSettings;
+	}
 
 	get actionUUID(): string {
 		return this.pluginUUID.replace(/\.sdPlugin$/, "") + ".session";
@@ -97,6 +102,11 @@ export class FakeOpenDeck {
 			if (Date.now() > end) throw new Error(`timed out waiting for ${what}; plugin stderr:\n${this.stderr}`);
 			await Promise.race([new Promise<void>((r) => this.waiters.push(r)), new Promise((r) => setTimeout(r, 100))]);
 		}
+	}
+
+	/** Kills the plugin the hard way (no cleanup possible), as a crash or a forced reload would. */
+	kill9(): void {
+		this.proc?.kill("SIGKILL");
 	}
 
 	async stop(): Promise<void> {

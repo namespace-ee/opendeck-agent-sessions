@@ -2,7 +2,7 @@
 // Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -126,4 +126,22 @@ test("claude rm frees the key at once", async () => {
 	setAgents([row("bbbb2222", 2000, "blocked"), row("cccc3333", 500, "working")]);
 	await od.waitFor(() => od.label("k00") === "", 3000, "k00 empty");
 	assert.equal(od.label("k01"), "needs you");
+});
+
+test("killing the plugin (SIGKILL) also ends its watcher, so no sandbox is kept awake", async () => {
+	// processes holding the watcher's FIFO open = live watchers
+	const fifoUsers = () => {
+		let n = 0;
+		for (const pid of readdirSync("/proc").filter((p) => /^\d+$/.test(p))) {
+			try {
+				if (readdirSync(`/proc/${pid}/fd`).some((fd) => { try { return readlinkSync(`/proc/${pid}/fd/${fd}`) === fifo; } catch { return false; } })) n++;
+			} catch { /* gone or not ours */ }
+		}
+		return n;
+	};
+	assert.ok(fifoUsers() > 0, "watcher holds the FIFO while the plugin runs");
+	od.kill9();
+	const end = Date.now() + 5000;
+	while (fifoUsers() > 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+	assert.equal(fifoUsers(), 0, "watcher exited after the plugin died");
 });
