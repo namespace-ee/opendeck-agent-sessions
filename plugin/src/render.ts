@@ -9,7 +9,7 @@ export interface KeyView {
 
 const STYLE: Record<KeyView["state"], { bg: string; fg: string; label: string }> = {
 	working: { bg: "#1f6feb", fg: "#ffffff", label: "working" },
-	blocked: { bg: "#d29922", fg: "#1b1300", label: "needs you" },
+	blocked: { bg: "#d29922", fg: "#1b1300", label: "blocked" },
 	done: { bg: "#238636", fg: "#ffffff", label: "done" },
 	failed: { bg: "#da3633", fg: "#ffffff", label: "failed" },
 	stopped: { bg: "#6e2b2b", fg: "#ffdcdc", label: "stopped" },

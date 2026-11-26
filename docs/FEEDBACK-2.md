@@ -22,6 +22,11 @@ Facts found while building; none changes the design. Suggested placement in brac
    - A plugin symlinked into the plugins folder runs but its icons don't load; install by copying.
    - Plugins: `.js` CodePath runs with the system node (>= 20); `opendeck --reload-plugin <uuid>` reloads.
 
-5. Defaults the spec leaves open (awaiting the user's confirmation)
+5. Key label for state blocked [Requirements 5; Solution → key table] — decided by the user
+   Show the raw state: "blocked", not "needs you". Keys now show `state` from
+   `claude agents --json --all` as-is (working, blocked, done, failed, stopped) plus offline.
+   Note: Claude's agent view groups finished sessions as "completed"; the JSON state stays "done".
+
+6. Defaults the spec leaves open (awaiting the user's confirmation)
    Plugin ID `dev.opendeck-plasma-sbx-claude`; long press fires at 600 ms while held; X and other
    values have no settings screen yet (edited in OpenDeck's settings file for the plugin).

@@ -71,7 +71,7 @@ test("installs the hooks in the sandbox's user settings", async () => {
 });
 
 test("first snapshot fills keys in sort order, the rest stay empty", async () => {
-	await od.waitFor(() => od.label("k00") === "working" && od.label("k01") === "needs you", 8000, "first states");
+	await od.waitFor(() => od.label("k00") === "working" && od.label("k01") === "blocked", 8000, "first states");
 	for (const k of keys.slice(2)) assert.equal(od.label(k), "", `${k} empty`);
 });
 
@@ -81,7 +81,7 @@ test("a nudge updates a key within a second, other keys keep their place", async
 	await od.waitFor(() => od.label("k00") === "done", 3000, "done on k00");
 	assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
 	await od.waitFor(() => od.label("k02") === "working", 3000, "new session on k02");
-	assert.equal(od.label("k01"), "needs you", "sticky: the earlier-started new session did not move others");
+	assert.equal(od.label("k01"), "blocked", "sticky: the earlier-started new session did not move others");
 });
 
 test("short press opens one attach window for that session", async () => {
@@ -126,7 +126,7 @@ test("slot map and windows are persisted in global settings", async () => {
 test("claude rm frees the key at once", async () => {
 	setAgents([row("bbbb2222", 2000, "blocked"), row("cccc3333", 500, "working")]);
 	await od.waitFor(() => od.label("k00") === "", 3000, "k00 empty");
-	assert.equal(od.label("k01"), "needs you");
+	assert.equal(od.label("k01"), "blocked");
 });
 
 test("killing the plugin (SIGKILL) also ends its watcher, so no sandbox is kept awake", async () => {

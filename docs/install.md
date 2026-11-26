@@ -16,7 +16,7 @@ Needs: OpenDeck 2.14+, Node ≥ 20 on the laptop (OpenDeck runs the plugin with 
    - starts one watcher (`sbx exec -i <sandbox> bash -c …`).
    Then each background session gets a key.
 
-Keys: blue = working, yellow = needs you, green = done, red = failed, dark red = stopped,
+Keys: blue = working, yellow = blocked, green = done, red = failed, dark red = stopped,
 grey = offline. Short press: focus the session's Konsole window, or open one attached to it.
 Long press (hold ≥ 600 ms): close that window and open a fresh attach.
 
