@@ -8,7 +8,7 @@ OpenDeck restart until registered again.
 
 1. Install the script:
    ```
-   install -m 755 /mnt/sandbox/deck/opendeck-plasma-sbx-claude/.claude/worktrees/build/tools/virtual-deck.sh ~/.local/bin/virtual-deck
+   install -m 755 /mnt/sandbox/deck/opendeck-plasma-sbx-claude/tools/virtual-deck.sh ~/.local/bin/virtual-deck
    ```
 2. Start OpenDeck as usual, then:
    ```

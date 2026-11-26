@@ -6,7 +6,7 @@ Needs: OpenDeck 2.14+, Node ≥ 20 on the laptop (OpenDeck runs the plugin with 
 ## Install or update
 
 ```
-/mnt/sandbox/deck/opendeck-plasma-sbx-claude/.claude/worktrees/build/tools/install-plugin.sh
+/mnt/sandbox/deck/opendeck-plasma-sbx-claude/tools/install-plugin.sh
 ```
 
 It copies the built plugin into `~/.config/opendeck/plugins/` and reloads it in the running OpenDeck.
