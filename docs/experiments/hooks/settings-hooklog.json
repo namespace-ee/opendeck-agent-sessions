@@ -1,0 +1,125 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh SessionStart"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh SessionEnd"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh UserPromptSubmit"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh Stop"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh StopFailure"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh Notification"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh PermissionRequest"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh PreToolUse"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh PostToolUse"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh SubagentStop"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/mnt/sandbox/deck/opendeck-sbx-claude-code/experiments/hooks/log-hook.sh PreCompact"
+          }
+        ]
+      }
+    ]
+  }
+}

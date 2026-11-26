@@ -1,0 +1,60 @@
+{"ts":1795683434.401372519,"ev":"SessionStart","sid":"aa5f0d33-a926-42a3-a252-e45352eed9b2","hook":"SessionStart","ntype":null,"msg":null,"tool":null,"reason":null,"src":"startup"}
+{"ts":1795683434.499280661,"ev":"UserPromptSubmit","sid":"aa5f0d33-a926-42a3-a252-e45352eed9b2","hook":"UserPromptSubmit","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683437.549770652,"ev":"Stop","sid":"aa5f0d33-a926-42a3-a252-e45352eed9b2","hook":"Stop","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683451.524963613,"ev":"SessionStart","sid":"e028b631-0ffa-4e4e-a7ad-26952bbb4817","hook":"SessionStart","ntype":null,"msg":null,"tool":null,"reason":null,"src":"startup"}
+{"ts":1795683451.632275611,"ev":"UserPromptSubmit","sid":"e028b631-0ffa-4e4e-a7ad-26952bbb4817","hook":"UserPromptSubmit","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683451.844043134,"ev":"SessionStart","sid":"0bc1f88d-35ac-45a7-b3b1-be66d8e9250e","hook":"SessionStart","ntype":null,"msg":null,"tool":null,"reason":null,"src":"startup"}
+{"ts":1795683451.954233767,"ev":"UserPromptSubmit","sid":"0bc1f88d-35ac-45a7-b3b1-be66d8e9250e","hook":"UserPromptSubmit","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683453.586947655,"ev":"PreToolUse","sid":"0bc1f88d-35ac-45a7-b3b1-be66d8e9250e","hook":"PreToolUse","ntype":null,"msg":null,"tool":"AskUserQuestion","reason":null,"src":null}
+{"ts":1795683453.614852749,"ev":"PermissionRequest","sid":"0bc1f88d-35ac-45a7-b3b1-be66d8e9250e","hook":"PermissionRequest","ntype":null,"msg":null,"tool":"AskUserQuestion","reason":null,"src":null}
+{"ts":1795683453.793033570,"ev":"PreToolUse","sid":"e028b631-0ffa-4e4e-a7ad-26952bbb4817","hook":"PreToolUse","ntype":null,"msg":null,"tool":"Bash","reason":null,"src":null}
+{"ts":1795683453.847619691,"ev":"PermissionRequest","sid":"e028b631-0ffa-4e4e-a7ad-26952bbb4817","hook":"PermissionRequest","ntype":null,"msg":null,"tool":"Bash","reason":null,"src":null}
+{"ts":1795683459.645363560,"ev":"Notification","sid":"0bc1f88d-35ac-45a7-b3b1-be66d8e9250e","hook":"Notification","ntype":"permission_prompt","msg":"Claude needs your permission","tool":null,"reason":null,"src":null}
+{"ts":1795683459.843596771,"ev":"Notification","sid":"e028b631-0ffa-4e4e-a7ad-26952bbb4817","hook":"Notification","ntype":"permission_prompt","msg":"Claude needs your permission","tool":null,"reason":null,"src":null}
+{"ts":1795683497.581310768,"ev":"Notification","sid":"aa5f0d33-a926-42a3-a252-e45352eed9b2","hook":"Notification","ntype":"idle_prompt","msg":"Claude is waiting for your input","tool":null,"reason":null,"src":null}
+{"ts":1795683557.136988960,"ev":"SessionStart","sid":"65a043f5-1051-46aa-abfa-e75ce2ef974e","hook":"SessionStart","ntype":null,"msg":null,"tool":null,"reason":null,"src":"startup"}
+{"ts":1795683564.989360369,"ev":"SessionStart","sid":"daac1435-c135-43e8-bb94-366a21c3f3ba","hook":"SessionStart","ntype":null,"msg":null,"tool":null,"reason":null,"src":"startup"}
+{"ts":1795683565.133954578,"ev":"UserPromptSubmit","sid":"daac1435-c135-43e8-bb94-366a21c3f3ba","hook":"UserPromptSubmit","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683566.659418234,"ev":"PreToolUse","sid":"daac1435-c135-43e8-bb94-366a21c3f3ba","hook":"PreToolUse","ntype":null,"msg":null,"tool":"AskUserQuestion","reason":null,"src":null}
+{"ts":1795683566.709216565,"ev":"PermissionRequest","sid":"daac1435-c135-43e8-bb94-366a21c3f3ba","hook":"PermissionRequest","ntype":null,"msg":null,"tool":"AskUserQuestion","reason":null,"src":null}
+{"ts":1795683568.558141389,"ev":"Notification","sid":"f6db741a-7404-411b-86d3-39ad56cce37c","hook":"Notification","ntype":"agent_needs_input","msg":"t4-ask-av needs your input: answer: Yes or no? (Yes · No)","tool":null,"reason":null,"src":null}
+{"ts":1795683572.708345914,"ev":"Notification","sid":"daac1435-c135-43e8-bb94-366a21c3f3ba","hook":"Notification","ntype":"permission_prompt","msg":"Claude needs your permission","tool":null,"reason":null,"src":null}
+{"ts":1795683601.579983820,"ev":"SessionEnd","sid":"f6db741a-7404-411b-86d3-39ad56cce37c","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795683601.592412757,"ev":"SessionEnd","sid":"65a043f5-1051-46aa-abfa-e75ce2ef974e","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795683608.542483414,"ev":"SessionEnd","sid":"e028b631-0ffa-4e4e-a7ad-26952bbb4817","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795683608.612674845,"ev":"SessionStart","sid":"20f5df73-53ca-4075-9c3c-dd29cee3f86f","hook":"SessionStart","ntype":null,"msg":null,"tool":null,"reason":null,"src":"startup"}
+{"ts":1795683608.713277946,"ev":"UserPromptSubmit","sid":"20f5df73-53ca-4075-9c3c-dd29cee3f86f","hook":"UserPromptSubmit","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683609.638245016,"ev":"StopFailure","sid":"20f5df73-53ca-4075-9c3c-dd29cee3f86f","hook":"StopFailure","ntype":null,"msg":null,"tool":null,"reason":"model_not_found","src":null}
+{"ts":1795683669.638201571,"ev":"Notification","sid":"20f5df73-53ca-4075-9c3c-dd29cee3f86f","hook":"Notification","ntype":"idle_prompt","msg":"Claude is waiting for your input","tool":null,"reason":null,"src":null}
+{"ts":1795683683.839819225,"ev":"SessionStart","sid":"49a87554-adf8-4461-8320-344cf33a30e4","hook":"SessionStart","ntype":null,"msg":null,"tool":null,"reason":null,"src":"startup"}
+{"ts":1795683683.962614214,"ev":"UserPromptSubmit","sid":"49a87554-adf8-4461-8320-344cf33a30e4","hook":"UserPromptSubmit","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683689.301375622,"ev":"PostToolUse","sid":"49a87554-adf8-4461-8320-344cf33a30e4","hook":"PostToolUse","ntype":null,"msg":null,"tool":"Bash","reason":null,"src":null}
+{"ts":1795683692.152701364,"ev":"Stop","sid":"49a87554-adf8-4461-8320-344cf33a30e4","hook":"Stop","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683711.453762576,"ev":"SessionStart","sid":"0a9ed173-40ed-4a7e-b506-2ed2e310ad21","hook":"SessionStart","ntype":null,"msg":null,"tool":null,"reason":null,"src":"startup"}
+{"ts":1795683711.642911971,"ev":"UserPromptSubmit","sid":"0a9ed173-40ed-4a7e-b506-2ed2e310ad21","hook":"UserPromptSubmit","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683713.480436630,"ev":"PermissionRequest","sid":"0a9ed173-40ed-4a7e-b506-2ed2e310ad21","hook":"PermissionRequest","ntype":null,"msg":null,"tool":"AskUserQuestion","reason":null,"src":null}
+{"ts":1795683719.496436204,"ev":"Notification","sid":"0a9ed173-40ed-4a7e-b506-2ed2e310ad21","hook":"Notification","ntype":"permission_prompt","msg":"Claude needs your permission","tool":null,"reason":null,"src":null}
+{"ts":1795683719.705596692,"ev":"PostToolUse","sid":"0a9ed173-40ed-4a7e-b506-2ed2e310ad21","hook":"PostToolUse","ntype":null,"msg":null,"tool":"AskUserQuestion","reason":null,"src":null}
+{"ts":1795683723.204088057,"ev":"Stop","sid":"0a9ed173-40ed-4a7e-b506-2ed2e310ad21","hook":"Stop","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683752.186499420,"ev":"Notification","sid":"49a87554-adf8-4461-8320-344cf33a30e4","hook":"Notification","ntype":"idle_prompt","msg":"Claude is waiting for your input","tool":null,"reason":null,"src":null}
+{"ts":1795683783.231081075,"ev":"Notification","sid":"0a9ed173-40ed-4a7e-b506-2ed2e310ad21","hook":"Notification","ntype":"idle_prompt","msg":"Claude is waiting for your input","tool":null,"reason":null,"src":null}
+{"ts":1795683827.434937000,"ev":"UserPromptSubmit","sid":"6435a375-f89e-4916-89d6-7e4555ed9f41","hook":"UserPromptSubmit","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683831.728808322,"ev":"Stop","sid":"6435a375-f89e-4916-89d6-7e4555ed9f41","hook":"Stop","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683834.459350372,"ev":"SessionStart","sid":"be8a37e9-f503-4366-8a29-67b52aa2315b","hook":"SessionStart","ntype":null,"msg":null,"tool":null,"reason":null,"src":"startup"}
+{"ts":1795683834.601760310,"ev":"UserPromptSubmit","sid":"be8a37e9-f503-4366-8a29-67b52aa2315b","hook":"UserPromptSubmit","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683837.929955308,"ev":"Stop","sid":"be8a37e9-f503-4366-8a29-67b52aa2315b","hook":"Stop","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683891.754361407,"ev":"Notification","sid":"6435a375-f89e-4916-89d6-7e4555ed9f41","hook":"Notification","ntype":"idle_prompt","msg":"Claude is waiting for your input","tool":null,"reason":null,"src":null}
+{"ts":1795683897.958604416,"ev":"Notification","sid":"be8a37e9-f503-4366-8a29-67b52aa2315b","hook":"Notification","ntype":"idle_prompt","msg":"Claude is waiting for your input","tool":null,"reason":null,"src":null}
+{"ts":1795683933.527049484,"ev":"SessionStart","sid":"7fad2188-4884-4981-9e9a-2cfb9edad38d","hook":"SessionStart","ntype":null,"msg":null,"tool":null,"reason":null,"src":"startup"}
+{"ts":1795683933.634846874,"ev":"UserPromptSubmit","sid":"7fad2188-4884-4981-9e9a-2cfb9edad38d","hook":"UserPromptSubmit","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683937.132249203,"ev":"Stop","sid":"7fad2188-4884-4981-9e9a-2cfb9edad38d","hook":"Stop","ntype":null,"msg":null,"tool":null,"reason":null,"src":null}
+{"ts":1795683997.171537828,"ev":"Notification","sid":"7fad2188-4884-4981-9e9a-2cfb9edad38d","hook":"Notification","ntype":"idle_prompt","msg":"Claude is waiting for your input","tool":null,"reason":null,"src":null}
+{"ts":1795684171.215384731,"ev":"SessionEnd","sid":"aa5f0d33-a926-42a3-a252-e45352eed9b2","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795684171.914163010,"ev":"SessionEnd","sid":"0bc1f88d-35ac-45a7-b3b1-be66d8e9250e","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795684172.498007662,"ev":"SessionEnd","sid":"daac1435-c135-43e8-bb94-366a21c3f3ba","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795684173.019135536,"ev":"SessionEnd","sid":"20f5df73-53ca-4075-9c3c-dd29cee3f86f","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795684173.575234503,"ev":"SessionEnd","sid":"49a87554-adf8-4461-8320-344cf33a30e4","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795684174.389059693,"ev":"SessionEnd","sid":"0a9ed173-40ed-4a7e-b506-2ed2e310ad21","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795684174.932083530,"ev":"SessionEnd","sid":"6435a375-f89e-4916-89d6-7e4555ed9f41","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795684175.261802737,"ev":"SessionEnd","sid":"be8a37e9-f503-4366-8a29-67b52aa2315b","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
+{"ts":1795684175.935862556,"ev":"SessionEnd","sid":"7fad2188-4884-4981-9e9a-2cfb9edad38d","hook":"SessionEnd","ntype":null,"msg":null,"tool":null,"reason":"other","src":null}
