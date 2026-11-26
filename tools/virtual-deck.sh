@@ -31,7 +31,9 @@ running() { pgrep -x opendeck >/dev/null; }
 send() {
 	running || { echo "OpenDeck is not running" >&2; exit 1; }
 	local out rc
-	out=$(timeout 10 "${OD[@]}" --process-message "$1" 2>&1); rc=$?
+	# --foreground: without it, timeout moves opendeck out of the terminal's process group, where a GTK
+	# app touching the tty gets stopped and the script hangs (and Ctrl+C can't reach it).
+	out=$(timeout --foreground -k 2 10 "${OD[@]}" --process-message "$1" 2>&1 </dev/null); rc=$?
 	if [ $rc -ne 0 ]; then
 		echo "sending to OpenDeck failed (exit $rc):" >&2
 		printf '%s\n' "$out" | grep -vE 'dbind-WARNING|MESA|libEGL' | tail -5 >&2
@@ -45,6 +47,7 @@ key() {
 
 case "${1:-}" in
 up)
+	running || echo "waiting for an 'opendeck' process (up to 2 min)…" >&2
 	for _ in $(seq 120); do running && break; sleep 1; done
 	running || { echo "OpenDeck did not start within 2 minutes" >&2; exit 1; }
 	sleep 3 # let OpenDeck finish starting before it accepts devices
