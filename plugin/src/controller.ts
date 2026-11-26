@@ -1,5 +1,5 @@
 // Glue between OpenDeck events, sandboxes/watchers, the pure core and the desktop.
-import { assign, orderSlots, type SlotMap } from "./core/slots.ts";
+import { assign, orderSlots, swapSlots, type SlotMap } from "./core/slots.ts";
 import { decide, noteSnapshot, type SandboxInfo, type WatcherState } from "./core/lifetime.ts";
 import { parseSbxLs, parseWatcherLine } from "./core/snapshot.ts";
 import { isLive, type KeyPos, type Session } from "./core/types.ts";
@@ -91,7 +91,8 @@ export class Controller {
 	private settings: Settings = { ...DEFAULT_SETTINGS };
 	private sandboxes = new Map<string, Sandbox>();
 	private drawn = new Map<string, string>();
-	private pressedAt = new Map<string, { at: number; timer: ReturnType<typeof setTimeout>; long: boolean }>();
+	private pressedAt = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | undefined; long: boolean; chord: boolean }>();
+	private chord: { timer: ReturnType<typeof setTimeout> | undefined; fired: boolean } | undefined;
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private ready = false;
 	private lastLsSummary = "";
@@ -164,15 +165,44 @@ export class Controller {
 		this.update();
 	}
 
+	// Presses. One key: short press on release, long press once held for longPressMs.
+	// Two keys held together (the second going down before the first's long press fired): both single
+	// actions are cancelled; if both are still held longPressMs after the second went down, the two keys
+	// swap their sessions (user decision; an exception to "a shown session never moves"). Released
+	// earlier, or a third key: nothing happens.
 	keyDown(context: string): void {
-		const timer = setTimeout(() => {
-			const p = this.pressedAt.get(context);
-			if (p) {
-				p.long = true;
-				void this.longPress(context);
+		const held = [...this.pressedAt.entries()];
+		const entry = { at: this.d.now(), timer: undefined as ReturnType<typeof setTimeout> | undefined, long: false, chord: false };
+		this.pressedAt.set(context, entry);
+
+		if (held.length === 1 && !held[0][1].long && !this.chord) {
+			const [other, op] = held[0];
+			clearTimeout(op.timer);
+			op.chord = entry.chord = true;
+			const timer = setTimeout(() => {
+				if (this.chord?.timer !== timer) return;
+				this.chord.fired = true;
+				if (this.pressedAt.has(other) && this.pressedAt.has(context)) this.swapKeys(other, context);
+			}, this.settings.longPressMs);
+			this.chord = { timer, fired: false };
+			return;
+		}
+		if (held.length >= 1) {
+			// a key added to a chord, or a key pressed while another one's long press already fired
+			if (this.chord) clearTimeout(this.chord.timer);
+			for (const [, p] of held) {
+				clearTimeout(p.timer);
+				p.chord = true;
 			}
+			entry.chord = true;
+			this.chord ??= { timer: undefined, fired: true };
+			return;
+		}
+		entry.timer = setTimeout(() => {
+			if (this.pressedAt.get(context) !== entry || entry.chord) return;
+			entry.long = true;
+			void this.longPress(context);
 		}, this.settings.longPressMs);
-		this.pressedAt.set(context, { at: this.d.now(), timer, long: false });
 	}
 
 	keyUp(context: string): void {
@@ -180,7 +210,23 @@ export class Controller {
 		this.pressedAt.delete(context);
 		if (!p) return;
 		clearTimeout(p.timer);
+		if (p.chord) {
+			if (this.chord && !this.chord.fired) clearTimeout(this.chord.timer); // released before the swap
+			if (this.pressedAt.size === 0) this.chord = undefined;
+			return;
+		}
 		if (!p.long) void this.shortPress(context);
+	}
+
+	private swapKeys(a: string, b: string): void {
+		const ordered = orderSlots([...this.keys.values()]);
+		const ia = ordered.findIndex((k) => k.context === a);
+		const ib = ordered.findIndex((k) => k.context === b);
+		if (ia < 0 || ib < 0) return;
+		this.slots = swapSlots(this.slots, ia, ib);
+		this.d.log(`swapped keys ${ia} and ${ib}`);
+		this.update();
+		this.save();
 	}
 
 	// ── presses ────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assign, orderSlots, type SlotMap } from "../src/core/slots.ts";
+import { assign, orderSlots, swapSlots, type SlotMap } from "../src/core/slots.ts";
 import type { Session, SessionState } from "../src/core/types.ts";
 
 const MIN = 60_000;
@@ -13,6 +13,17 @@ const s = (sandbox: string, startedAt: number, state: SessionState = "working"):
 const run = (prev: SlotMap, sessions: Session[], now = 0, slotCount = 4, online = new Set(sessions.map((x) => x.sandbox))) =>
 	assign({ prev, sessions, online, slotCount, now, timeoutMs: X });
 const slotOf = (m: SlotMap, x: Session) => m[x.sessionId]?.slot;
+
+test("swapSlots exchanges two keys' sessions; an empty key takes the other's session; result stays sticky", () => {
+	const a1 = s("a", 1), a2 = s("a", 2);
+	const r1 = run({}, [a1, a2]);
+	const sw = swapSlots(r1.slots, 0, 1);
+	assert.deepEqual([slotOf(sw, a1), slotOf(sw, a2)], [1, 0]);
+	const moved = swapSlots(sw, 0, 3); // key 3 is empty
+	assert.deepEqual([slotOf(moved, a1), slotOf(moved, a2)], [1, 3]);
+	const r2 = run(moved, [a1, a2], 1);
+	assert.deepEqual([slotOf(r2.slots, a1), slotOf(r2.slots, a2)], [1, 3], "assign keeps the swapped places");
+});
 
 test("orderSlots reads row by row", () => {
 	const keys = [

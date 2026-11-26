@@ -34,6 +34,16 @@ export interface AssignResult {
 	waiting: Session[];
 }
 
+/** Exchanges the sessions on two keys (user gesture). An empty key takes the other's session. */
+export function swapSlots(slots: SlotMap, a: number, b: number): SlotMap {
+	if (a === b) return slots;
+	const out: SlotMap = {};
+	for (const [sid, e] of Object.entries(slots)) {
+		out[sid] = e.slot === a ? { ...e, slot: b } : e.slot === b ? { ...e, slot: a } : e;
+	}
+	return out;
+}
+
 /** Keys ordered row by row, then by column. Index in the result = slot number. */
 export function orderSlots(keys: readonly KeyPos[]): KeyPos[] {
 	return [...keys].sort((a, b) => a.row - b.row || a.column - b.column);

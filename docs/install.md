@@ -40,6 +40,9 @@ yellow = blocked, green = done, red = failed, dark red = stopped, grey = offline
 
 - Short press: focus the session's Konsole window, or open one attached to it.
 - Long press (hold ≥ 600 ms by default): close that window and open a fresh attach.
+- Swap two keys: press two Claude session keys together (the second within the long-press time) and
+  hold both for the long-press time. Their sessions swap places; onto an empty key, the session moves
+  there. Released earlier, nothing happens. The new places stick like any other.
 - Windows opened by the plugin are titled `<sandbox> • <session name> • <state>` and the title follows
   the session (state changes, `/rename`). While the session is blocked, the window's taskbar entry is
   highlighted without taking focus.

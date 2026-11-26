@@ -144,6 +144,50 @@ test("open window follows its session: title on every change, taskbar attention 
 	assert.equal(titleCalls().length, n, "no title calls when this window's session didn't change");
 });
 
+test("two keys held together for the long-press time swap their sessions; no window opens", async () => {
+	const konsoles = () => logLines().filter((l) => l.startsWith("konsole ")).length;
+	const before = konsoles();
+	const [l0, l1] = [od.label("k00"), od.label("k01")];
+	assert.notEqual(l0, l1, "precondition: different sessions");
+	const chord = async (a: string, b: string, holdMs: number) => {
+		od.keyDown(a);
+		await new Promise((r) => setTimeout(r, 150));
+		od.keyDown(b);
+		await new Promise((r) => setTimeout(r, holdMs));
+		od.keyUp(a);
+		od.keyUp(b);
+	};
+
+	await chord("k00", "k01", 300); // released before the long-press time: nothing
+	await new Promise((r) => setTimeout(r, 900));
+	assert.deepEqual([od.label("k00"), od.label("k01")], [l0, l1], "early release: no swap");
+
+	await chord("k00", "k01", 800);
+	await od.waitFor(() => od.label("k00") === l1 && od.label("k01") === l0, 3000, "swapped");
+	await new Promise((r) => setTimeout(r, 300));
+	assert.equal(konsoles(), before, "no short or long press action on either key");
+
+	await chord("k01", "k00", 800); // swap back for the following tests
+	await od.waitFor(() => od.label("k00") === l0 && od.label("k01") === l1, 3000, "swapped back");
+});
+
+test("a two-key hold onto an empty key moves the session there", async () => {
+	const l1 = od.label("k01");
+	assert.equal(od.label("k10"), "", "precondition: k10 empty");
+	od.keyDown("k01");
+	od.keyDown("k10");
+	await new Promise((r) => setTimeout(r, 800));
+	od.keyUp("k01");
+	od.keyUp("k10");
+	await od.waitFor(() => od.label("k10") === l1 && od.label("k01") === "", 3000, "moved");
+	od.keyDown("k10");
+	od.keyDown("k01");
+	await new Promise((r) => setTimeout(r, 800));
+	od.keyUp("k10");
+	od.keyUp("k01");
+	await od.waitFor(() => od.label("k01") === l1, 3000, "moved back");
+});
+
 test("claude rm frees the key at once", async () => {
 	setAgents([row("bbbb2222", 2000, "blocked"), row("cccc3333", 500, "working")]);
 	await od.waitFor(() => od.label("k00") === "", 3000, "k00 empty");

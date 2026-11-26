@@ -41,6 +41,13 @@ Facts found while building; none changes the design. Suggested placement in brac
    - While the session is blocked, the window's taskbar entry asks for attention without taking focus:
      one-shot KWin script `w.demandsAttention = true`, cleared (false) when it is no longer blocked.
 
-8. Defaults the spec leaves open (awaiting the user's confirmation)
+8. Two-key swap [Slots and ordering; Key press and windows] — decided by the user
+   Holding two Claude session keys together for the long-press time swaps their sessions (or moves a
+   session onto an empty key). A deliberate exception to "a shown session never moves"; the new places
+   are sticky. The second key must go down before the first's long press fires; both single actions are
+   cancelled; released early or a third key: nothing. Overlapping presses through OpenDeck not yet
+   verified on hardware or the virtual deck.
+
+9. Defaults the spec leaves open (awaiting the user's confirmation)
    Plugin ID `dev.opendeck-plasma-sbx-claude`; long press fires at 600 ms while held; X and other
    values have no settings screen yet (edited in OpenDeck's settings file for the plugin).
