@@ -1,14 +1,17 @@
-// Glue between OpenDeck events, sandboxes/watchers, the pure core and the desktop.
+// Glue between OpenDeck events, the pure core and the adapters. Talks to hosts, agents and the UI only
+// through their interfaces: nothing here knows sbx, Claude, Codex, Konsole or KWin.
 import { assign, orderSlots, swapSlots, type SlotMap } from "./core/slots.ts";
-import { decide, noteSnapshot, type SandboxInfo, type WatcherState } from "./core/lifetime.ts";
-import { parseSbxLs, parseWatcherLine } from "./core/snapshot.ts";
-import { isLive, type KeyPos, type Session } from "./core/types.ts";
+import { decide, noteSnapshot, type EnvInfo, type WatcherState } from "./core/lifetime.ts";
+import { feedKey, isLive, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
 import { renderKey, type KeyView } from "./render.ts";
+import type { HostAdapter } from "./hosts/host.ts";
+import type { AgentAdapter, Feed } from "./agents/agent.ts";
+import type { UiAdapter, WindowRef } from "./ui/ui.ts";
 
 export interface Settings {
-	/** Spec: X, e.g. 30 min. A non-live session frees its key after X; a sandbox with no live session for X lets go of its watcher. */
+	/** Spec: X, e.g. 30 min. A non-live session frees its key after X; an environment with no live session for X lets go of its feeds. */
 	timeoutMinutes: number;
-	/** Spec: every 30 s. */
+	/** Spec: every 30 s. How often hosts list their environments. */
 	lsIntervalSeconds: number;
 	/** Not in spec (default, to confirm): hold at least this long for a long press. */
 	longPressMs: number;
@@ -39,8 +42,8 @@ export function validateSettings(input: unknown): { ok: Partial<Settings>; rejec
 /** What the controller persists in the plugin's global settings. */
 export interface Persisted {
 	slots?: SlotMap;
-	/** sessionId → Konsole PID */
-	windows?: Record<string, number>;
+	/** sessionId → window handle from the UI adapter */
+	windows?: Record<string, WindowRef>;
 	settings?: Partial<Settings>;
 }
 
@@ -50,57 +53,64 @@ export interface Deps {
 	showAlert(context: string): void;
 	persist(p: Persisted): void;
 	log(msg: string): void;
-	sbxLs(): Promise<string>;
-	installHooks(sandbox: string): Promise<{ ok: boolean; changed?: boolean; error?: string }>;
-	startWatcher(sandbox: string, onLine: (l: string) => void, onExit: (code: number | null) => void): { stop(): void };
-	isWindow(pid: number | undefined): boolean;
-	openAttach(sandbox: string, id: string, title: string): number | undefined;
-	closeWindow(pid: number): void;
-	focusWindow(pid: number): Promise<void>;
-	/** Window title kept in sync with the session (spec addition, user decision). */
-	setWindowTitle(pid: number, title: string): Promise<void>;
-	/** Taskbar attention while the session is blocked, without changing focus (spec addition, user decision). */
-	setAttention(pid: number, on: boolean): Promise<void>;
-	windowTitle(sandbox: string, name: string, state: string): string;
+	hosts: HostAdapter[];
+	/** Every agent gets a feed in every running environment. */
+	agents: AgentAdapter[];
+	ui: UiAdapter;
 }
 
-interface Sandbox {
-	info: SandboxInfo;
-	watcher?: { stop(): void };
+/** One agent in one environment. Lifetime is decided per feed; liveness is shared by an environment's feeds. */
+interface FeedState {
+	key: string;
+	agent: AgentAdapter;
+	feed?: Feed;
 	state?: WatcherState;
 	/** We asked it to stop for idleness. */
 	stopping?: boolean;
-	hooksInstalled?: boolean;
-	hooksInstalling?: boolean;
-	sessions: Session[];
+	setupDone?: boolean;
+	setupRunning?: boolean;
+	sessions: AgentSession[];
 	online: boolean;
 	lastLineAt: number;
 }
 
-/** Spec: watcher refreshes every 120–300 s and prints a heartbeat each time; deck-watch.sh uses 180 s. */
-const WATCHER_REFRESH_MS = 180_000;
-const HEARTBEAT_GRACE_MS = 2 * WATCHER_REFRESH_MS + 30_000;
+interface Env {
+	host: HostAdapter;
+	info: EnvInfo;
+	feeds: FeedState[];
+}
+
+/** Spec: a feed proves life at least every 120–300 s; deck-watch.sh uses 180 s. */
+const FEED_REFRESH_MS = 180_000;
+const HEARTBEAT_GRACE_MS = 2 * FEED_REFRESH_MS + 30_000;
 const RESTART_BACKOFF_MS = 5_000;
 
 export class Controller {
 	private keys = new Map<string, KeyPos>();
 	private slots: SlotMap = {};
-	private windows: Record<string, number> = {};
+	private windows: Record<string, WindowRef> = {};
 	/** What we last told each open window (in memory; after a restart the first update re-sends). */
 	private windowShown = new Map<string, { title: string; attention: boolean }>();
+	/** Sessions whose window is being opened: presses on them are ignored until it is. */
+	private opening = new Set<string>();
 	private settings: Settings = { ...DEFAULT_SETTINGS };
-	private sandboxes = new Map<string, Sandbox>();
+	/** By `${host}/${env}`. */
+	private envs = new Map<string, Env>();
 	private drawn = new Map<string, string>();
 	private pressedAt = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | undefined; long: boolean; chord: boolean }>();
 	private chord: { timer: ReturnType<typeof setTimeout> | undefined; fired: boolean } | undefined;
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private ready = false;
-	private lastLsSummary = "";
+	private lastLsSummary = new Map<string, string>();
 	private inflight: Promise<void> | undefined;
 	private readonly d: Deps;
+	private readonly hostById: Map<string, HostAdapter>;
+	private readonly agentById: Map<string, AgentAdapter>;
 
 	constructor(d: Deps) {
 		this.d = d;
+		this.hostById = new Map(d.hosts.map((h) => [h.id, h]));
+		this.agentById = new Map(d.agents.map((a) => [a.id, a]));
 	}
 
 	/** Called once global settings arrive (or with {} if there are none). */
@@ -111,9 +121,10 @@ export class Controller {
 		this.ready = true;
 		this.d.log(
 			`started: ${this.keys.size} key(s) placed, ${Object.keys(this.slots).length} remembered session(s); ` +
-				`X=${this.settings.timeoutMinutes} min, sbx ls every ${this.settings.lsIntervalSeconds} s, long press ${this.settings.longPressMs} ms`,
+				`hosts ${this.d.hosts.map((h) => h.id).join(", ")}, agents ${this.d.agents.map((a) => a.id).join(", ")}, ui ${this.d.ui.id}; ` +
+				`X=${this.settings.timeoutMinutes} min, list every ${this.settings.lsIntervalSeconds} s, long press ${this.settings.longPressMs} ms`,
 		);
-		this.update(); // draw the keys at once (empty or remembered sessions shown offline) — don't wait for sbx
+		this.update(); // draw the keys at once (empty or remembered sessions shown offline): don't wait for the hosts
 		void this.tick();
 		this.timer = setInterval(() => void this.tick(), this.settings.lsIntervalSeconds * 1000);
 		this.timer.unref?.();
@@ -123,7 +134,7 @@ export class Controller {
 		return { ...this.settings };
 	}
 
-	/** From the settings panel. Applies at once (timeouts, sbx interval, long press) and saves. */
+	/** From the settings panel. Applies at once (timeouts, list interval, long press) and saves. */
 	updateSettings(input: unknown): { settings: Settings; error?: string } {
 		const { ok, rejected } = validateSettings(input);
 		const before = this.settings.lsIntervalSeconds;
@@ -141,7 +152,7 @@ export class Controller {
 
 	stop(): void {
 		if (this.timer) clearInterval(this.timer);
-		for (const sb of this.sandboxes.values()) sb.watcher?.stop();
+		for (const env of this.envs.values()) for (const f of env.feeds) f.feed?.stop();
 	}
 
 	// ── OpenDeck events ────────────────────────────────────────────────
@@ -242,17 +253,18 @@ export class Controller {
 		if (!hit) return;
 		const [sid, e] = hit;
 		if (e.state === "offline") return this.d.showAlert(context);
-		const pid = this.windows[sid];
-		if (this.d.isWindow(pid)) {
+		if (this.opening.has(sid)) return;
+		const ref = this.windows[sid];
+		if (this.d.ui.isOpen(ref)) {
 			try {
-				await this.d.focusWindow(pid);
+				await this.d.ui.focus(ref);
 			} catch (err) {
 				this.d.log(`focus failed: ${String(err)}`);
 				this.d.showAlert(context);
 			}
 			return;
 		}
-		this.open(sid, e.sandbox, e.id);
+		await this.open(sid, context);
 	}
 
 	private async longPress(context: string): Promise<void> {
@@ -260,147 +272,191 @@ export class Controller {
 		if (!hit) return;
 		const [sid, e] = hit;
 		if (e.state === "offline") return this.d.showAlert(context);
-		const pid = this.windows[sid];
-		if (this.d.isWindow(pid)) this.d.closeWindow(pid);
+		if (this.opening.has(sid)) return;
+		const ref = this.windows[sid];
+		if (this.d.ui.isOpen(ref)) this.d.ui.close(ref);
 		this.windowShown.delete(sid);
-		this.open(sid, e.sandbox, e.id);
+		await this.open(sid, context);
 	}
 
-	private open(sid: string, sandbox: string, id: string): void {
+	/** Attach window = UI terminal running the host's interactive wrapper around the agent's attach command. */
+	private async open(sid: string, context: string): Promise<void> {
 		const e = this.slots[sid];
-		const title = this.d.windowTitle(sandbox, e?.name ?? id, e?.state ?? "");
-		const pid = this.d.openAttach(sandbox, id, title);
-		if (pid) {
-			this.windows[sid] = pid;
-			// Title is set at launch; a window opened on a blocked session needs no attention: you just opened it.
-			this.windowShown.set(sid, { title, attention: e?.state === "blocked" });
-		} else delete this.windows[sid];
+		if (!e) return;
+		const host = this.hostById.get(e.host);
+		const agent = this.agentById.get(e.agent);
+		if (!host || !agent) {
+			this.d.log(`${feedKey(e)}: no adapter for this session`);
+			return this.d.showAlert(context);
+		}
+		const title = this.d.ui.windowTitle(host.label(e.env), e.name, e.state);
+		this.opening.add(sid);
+		try {
+			const ref = await this.d.ui.open(title, host.interactiveArgv(e.env, agent.attachArgv(e.id)));
+			if (ref) {
+				this.windows[sid] = ref;
+				// Title is set at launch; a window opened on a blocked session needs no attention: you just opened it.
+				this.windowShown.set(sid, { title, attention: e.state === "blocked" });
+			} else delete this.windows[sid];
+		} catch (err) {
+			this.d.log(`open failed: ${String(err)}`);
+			delete this.windows[sid];
+			this.d.showAlert(context);
+		} finally {
+			this.opening.delete(sid);
+		}
 		this.save();
 	}
 
 	/** Brings open windows' titles and attention in line with their sessions. */
 	private syncWindows(): void {
-		for (const [sid, pid] of Object.entries(this.windows)) {
+		for (const [sid, ref] of Object.entries(this.windows)) {
 			const e = this.slots[sid];
-			if (!e || !this.d.isWindow(pid)) {
+			if (!e || !this.d.ui.isOpen(ref)) {
 				this.windowShown.delete(sid);
 				continue;
 			}
-			const title = this.d.windowTitle(e.sandbox, e.name, e.state);
+			const title = this.d.ui.windowTitle(this.label(e.host, e.env), e.name, e.state);
 			const attention = e.state === "blocked";
 			const shown = this.windowShown.get(sid);
 			if (shown?.title !== title) {
-				this.d.setWindowTitle(pid, title).catch((err) => this.d.log(`window title failed: ${String(err)}`));
+				this.d.ui.setTitle(ref, title).catch((err) => this.d.log(`window title failed: ${String(err)}`));
 			}
 			if (shown ? shown.attention !== attention : attention) {
-				this.d.setAttention(pid, attention).catch((err) => this.d.log(`window attention failed: ${String(err)}`));
+				this.d.ui.setAttention(ref, attention).catch((err) => this.d.log(`window attention failed: ${String(err)}`));
 			}
 			this.windowShown.set(sid, { title, attention });
 		}
 	}
 
-	// ── sandboxes and watchers ─────────────────────────────────────────
+	private label(host: string, env: string): string {
+		return this.hostById.get(host)?.label(env) ?? env;
+	}
 
-	/** One round: sbx ls, then start/stop watchers. Rounds never overlap: a call during a round waits for it. */
+	// ── environments and feeds ─────────────────────────────────────────
+
+	/** One round: list every host, then start/stop feeds. Rounds never overlap: a call during a round waits for it. */
 	tick(): Promise<void> {
 		this.inflight ??= this.round().finally(() => (this.inflight = undefined));
 		return this.inflight;
 	}
 
 	private async round(): Promise<void> {
+		await this.d.ui.refresh().catch((err) => this.d.log(`window refresh failed: ${String(err)}`));
+		await Promise.all(this.d.hosts.map((h) => this.listHost(h)));
 		const now = this.d.now();
-		let list: SandboxInfo[] | undefined;
+		for (const env of this.envs.values()) {
+			for (const f of env.feeds) {
+				if (f.feed && now - f.lastLineAt > HEARTBEAT_GRACE_MS) {
+					this.d.log(`${f.key}: no heartbeat, restarting feed`);
+					f.feed.stop(); // exit handler marks it offline
+					continue;
+				}
+				const action = decide(env.info, f.state, now, {
+					idleMs: this.settings.timeoutMinutes * 60_000,
+					idleStop: env.host.policy.idleStop,
+					restartBackoffMs: RESTART_BACKOFF_MS,
+				});
+				if (action === "start") this.startFeed(env, f);
+				else if (action === "stop" && f.feed) {
+					f.stopping = true;
+					f.feed.stop();
+				}
+			}
+		}
+		this.update();
+	}
+
+	private async listHost(host: HostAdapter): Promise<void> {
+		let list: EnvInfo[];
 		try {
-			list = parseSbxLs(await this.d.sbxLs());
+			list = await host.list();
 		} catch (err) {
 			this.d.log(String(err)); // keep the last good list
-		}
-		if (list) {
-			const summary = list.map((s) => `${s.name}=${s.status}`).join(", ") || "none";
-			if (summary !== this.lastLsSummary) {
-				this.d.log(`sandboxes: ${summary}`);
-				this.lastLsSummary = summary;
-			}
-			const seen = new Set(list.map((s) => s.name));
-			for (const info of list) {
-				const sb = this.sandboxes.get(info.name) ?? { info, sessions: [], online: false, lastLineAt: now };
-				sb.info = info;
-				this.sandboxes.set(info.name, sb);
-			}
-			for (const [name, sb] of this.sandboxes) if (!seen.has(name) && !sb.watcher) this.sandboxes.delete(name);
-		}
-		for (const sb of this.sandboxes.values()) {
-			if (sb.watcher && now - sb.lastLineAt > HEARTBEAT_GRACE_MS) {
-				this.d.log(`${sb.info.name}: no heartbeat, restarting watcher`);
-				sb.watcher.stop(); // exit handler marks it offline
-				continue;
-			}
-			const action = decide(sb.info, sb.state, now, { idleMs: this.settings.timeoutMinutes * 60_000, restartBackoffMs: RESTART_BACKOFF_MS });
-			if (action === "start") this.startWatcher(sb);
-			else if (action === "stop" && sb.watcher) {
-				sb.stopping = true;
-				sb.watcher.stop();
-			}
-		}
-		this.update();
-	}
-
-	private startWatcher(sb: Sandbox): void {
-		const name = sb.info.name;
-		// Hooks only speed updates up; the watcher works without them. Install alongside, not before.
-		if (!sb.hooksInstalled && !sb.hooksInstalling) {
-			sb.hooksInstalling = true;
-			void this.d
-				.installHooks(name)
-				.then((r) => {
-					if (!r.ok) this.d.log(`${name}: hook install failed: ${r.error ?? "?"} (watcher still runs; refresh only)`);
-					else this.d.log(`${name}: hooks ${r.changed ? "installed" : "already installed"}`);
-					sb.hooksInstalled = r.ok;
-				})
-				.finally(() => (sb.hooksInstalling = false));
-		}
-		this.d.log(`${name}: starting watcher`);
-		const now = this.d.now();
-		sb.state = { running: true, lastLiveAt: now, idleStoppedAt: null, exitedAt: null };
-		sb.lastLineAt = now;
-		sb.stopping = false;
-		sb.watcher = this.d.startWatcher(
-			name,
-			(line) => this.onWatcherLine(sb, line),
-			(code) => this.onWatcherExit(sb, code),
-		);
-	}
-
-	private onWatcherLine(sb: Sandbox, line: string): void {
-		const now = this.d.now();
-		sb.lastLineAt = now;
-		const msg = parseWatcherLine(sb.info.name, line);
-		if (!msg) {
-			if (line.trim()) this.d.log(`${sb.info.name}: watcher: ${line.slice(0, 200)}`); // e.g. {"t":"error",...}
 			return;
 		}
-		if (msg.t !== "snap") return;
+		const now = this.d.now();
+		const summary = list.map((s) => `${s.name}=${s.status}`).join(", ") || "none";
+		if (summary !== this.lastLsSummary.get(host.id)) {
+			this.d.log(`${host.id}: ${summary}`);
+			this.lastLsSummary.set(host.id, summary);
+		}
+		const seen = new Set<string>();
+		for (const info of list) {
+			const k = `${host.id}/${info.name}`;
+			seen.add(k);
+			const env = this.envs.get(k) ?? {
+				host,
+				info,
+				feeds: this.d.agents.map((agent) => ({
+					key: feedKey({ host: host.id, env: info.name, agent: agent.id }),
+					agent,
+					sessions: [],
+					online: false,
+					lastLineAt: now,
+				})),
+			};
+			env.info = info;
+			this.envs.set(k, env);
+		}
+		for (const [k, env] of this.envs) {
+			if (env.host === host && !seen.has(k) && env.feeds.every((f) => !f.feed)) this.envs.delete(k);
+		}
+	}
+
+	private startFeed(env: Env, f: FeedState): void {
+		const name = env.info.name;
+		// Setup only speeds updates up; the feed works without it. Run it alongside, not before.
+		if (f.agent.setup && env.host.policy.agentSetup === "auto" && !f.setupDone && !f.setupRunning) {
+			f.setupRunning = true;
+			void f.agent
+				.setup(env.host, name)
+				.then((r) => {
+					if (!r.ok) this.d.log(`${f.key}: setup failed: ${r.error ?? "?"} (feed still runs; refresh only)`);
+					else this.d.log(`${f.key}: setup ${r.changed ? "done" : "already done"}`);
+					f.setupDone = r.ok;
+				})
+				.finally(() => (f.setupRunning = false));
+		}
+		this.d.log(`${f.key}: starting feed`);
+		const now = this.d.now();
+		f.state = { running: true, lastLiveAt: now, idleStoppedAt: null, exitedAt: null };
+		f.lastLineAt = now;
+		f.stopping = false;
+		f.feed = f.agent.start(env.host, name, { retainMs: this.settings.timeoutMinutes * 60_000 }, {
+			snapshot: (sessions) => this.onSnapshot(env, f, sessions),
+			heartbeat: () => (f.lastLineAt = this.d.now()),
+			log: (msg) => this.d.log(`${f.key}: ${msg}`),
+			exit: (code) => this.onFeedExit(f, code),
+		});
+	}
+
+	private onSnapshot(env: Env, f: FeedState, sessions: AgentSession[]): void {
+		const now = this.d.now();
+		f.lastLineAt = now;
 		const counts: Record<string, number> = {};
-		for (const s of msg.sessions) counts[s.state] = (counts[s.state] ?? 0) + 1;
-		this.d.log(`${sb.info.name}: ${msg.sessions.length} session(s) ${JSON.stringify(counts)}`);
-		sb.sessions = msg.sessions;
-		sb.online = true;
-		if (sb.state) sb.state = noteSnapshot(sb.state, msg.sessions.some((s) => isLive(s.state)), now);
+		for (const s of sessions) counts[s.state] = (counts[s.state] ?? 0) + 1;
+		this.d.log(`${f.key}: ${sessions.length} session(s) ${JSON.stringify(counts)}`);
+		f.sessions = sessions;
+		f.online = true;
+		// A live session in any of the environment's feeds keeps all of them (and so the environment) up.
+		const anyLive = sessions.some((s) => isLive(s.state));
+		for (const g of env.feeds) if (g.state) g.state = noteSnapshot(g.state, anyLive, now);
 		this.update();
 	}
 
-	private onWatcherExit(sb: Sandbox, code: number | null): void {
+	private onFeedExit(f: FeedState, code: number | null): void {
 		const now = this.d.now();
-		sb.watcher = undefined;
-		sb.online = false;
-		sb.state = sb.state
-			? { ...sb.state, running: false, idleStoppedAt: sb.stopping ? now : null, exitedAt: sb.stopping ? null : now }
+		f.feed = undefined;
+		f.online = false;
+		f.state = f.state
+			? { ...f.state, running: false, idleStoppedAt: f.stopping ? now : null, exitedAt: f.stopping ? null : now }
 			: undefined;
-		this.d.log(`${sb.info.name}: watcher ended (${code}${sb.stopping ? ", idle stop" : ""})`);
+		this.d.log(`${f.key}: feed ended (${code}${f.stopping ? ", idle stop" : ""})`);
 		// Unexpected end (exec dropped, or we replaced a silent one): restart right after the backoff instead
-		// of waiting for the next sbx round, so the sandbox shows offline as briefly as possible.
-		if (!sb.stopping && this.ready) setTimeout(() => void this.tick(), RESTART_BACKOFF_MS + 200).unref?.();
-		sb.stopping = false;
+		// of waiting for the next round, so its keys show offline as briefly as possible.
+		if (!f.stopping && this.ready) setTimeout(() => void this.tick(), RESTART_BACKOFF_MS + 200).unref?.();
+		f.stopping = false;
 		this.update();
 	}
 
@@ -409,8 +465,15 @@ export class Controller {
 	private update(): void {
 		if (!this.ready) return;
 		const now = this.d.now();
-		const online = new Set([...this.sandboxes.values()].filter((s) => s.online).map((s) => s.info.name));
-		const sessions = [...this.sandboxes.values()].filter((s) => s.online).flatMap((s) => s.sessions);
+		const online = new Set<string>();
+		const sessions: Session[] = [];
+		for (const env of this.envs.values()) {
+			for (const f of env.feeds) {
+				if (!f.online) continue;
+				online.add(f.key);
+				for (const s of f.sessions) sessions.push({ ...s, host: env.host.id, env: env.info.name, agent: f.agent.id });
+			}
+		}
 		const ordered = orderSlots([...this.keys.values()]);
 		const { slots } = assign({ prev: this.slots, sessions, online, slotCount: ordered.length, now, timeoutMs: this.settings.timeoutMinutes * 60_000 });
 		const changed = JSON.stringify(slots) !== JSON.stringify(this.slots);
@@ -419,7 +482,7 @@ export class Controller {
 		const bySlot = new Map(Object.values(slots).filter((e) => e.slot !== null).map((e) => [e.slot as number, e]));
 		ordered.forEach((k, i) => {
 			const e = bySlot.get(i);
-			const view: KeyView = e ? { state: e.state, sandbox: e.sandbox, name: e.name } : { state: "empty" };
+			const view: KeyView = e ? { state: e.state, label: this.label(e.host, e.env), name: e.name } : { state: "empty" };
 			const img = renderKey(view);
 			if (this.drawn.get(k.context) !== img) {
 				this.drawn.set(k.context, img);

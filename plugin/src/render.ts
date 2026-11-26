@@ -3,7 +3,8 @@ import type { KeyState } from "./core/types.ts";
 
 export interface KeyView {
 	state: KeyState | "empty";
-	sandbox?: string;
+	/** Top line: where the session runs (the host adapter's label for its environment). */
+	label?: string;
 	name?: string;
 }
 
@@ -45,7 +46,7 @@ export function renderKey(v: KeyView): string {
 	const st = STYLE[v.state];
 	const parts: string[] = [`<rect width="144" height="144" rx="16" fill="${st.bg}"/>`];
 	if (v.state !== "empty") {
-		parts.push(`<text x="72" y="26" font-size="17" font-weight="600" opacity="0.85">${esc(wrap(v.sandbox ?? "", 14, 1)[0] ?? "")}</text>`);
+		parts.push(`<text x="72" y="26" font-size="17" font-weight="600" opacity="0.85">${esc(wrap(v.label ?? "", 14, 1)[0] ?? "")}</text>`);
 		wrap(v.name ?? "", 12, 3).forEach((line, i) => parts.push(`<text x="72" y="${60 + i * 22}" font-size="19">${esc(line)}</text>`));
 		parts.push(`<text x="72" y="132" font-size="16" font-weight="700">${esc(st.label)}</text>`);
 	}

@@ -1,11 +1,10 @@
 // Sticky slot assignment. The sort decides where a NEW session lands; a shown session never moves.
-import { isLive, type KeyPos, type KeyState, type Session } from "./types.ts";
+import { feedKey, isLive, type KeyPos, type KeyState, type Origin, type Session } from "./types.ts";
 
 /** Per tracked session; persisted in the plugin's global settings. */
-export interface SlotEntry {
+export interface SlotEntry extends Origin {
 	/** Key index, or null once its key was released by the timeout (kept so it doesn't come straight back). */
 	slot: number | null;
-	sandbox: string;
 	id: string;
 	name: string;
 	state: KeyState;
@@ -18,9 +17,9 @@ export type SlotMap = Record<string, SlotEntry>;
 
 export interface AssignInput {
 	prev: SlotMap;
-	/** Current sessions of every ONLINE sandbox (latest watcher snapshot each). */
+	/** Current sessions of every ONLINE feed (latest snapshot each). */
 	sessions: Session[];
-	/** Sandboxes whose watcher is alive. Entries of other sandboxes show offline and keep their key. */
+	/** `feedKey`s of the feeds that are alive. Entries of other feeds show offline and keep their key. */
 	online: ReadonlySet<string>;
 	slotCount: number;
 	now: number;
@@ -50,7 +49,9 @@ export function orderSlots(keys: readonly KeyPos[]): KeyPos[] {
 }
 
 const byPlacement = (a: Session, b: Session): number =>
-	a.sandbox.localeCompare(b.sandbox) || a.startedAt - b.startedAt || a.sessionId.localeCompare(b.sessionId);
+	a.host.localeCompare(b.host) || a.env.localeCompare(b.env) || a.startedAt - b.startedAt || a.sessionId.localeCompare(b.sessionId);
+
+const origin = (o: Origin): Origin => ({ host: o.host, env: o.env, agent: o.agent });
 
 export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: AssignInput): AssignResult {
 	const bySid = new Map(sessions.map((s) => [s.sessionId, s]));
@@ -61,9 +62,9 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 	// 1. Update every known entry.
 	for (const [sid, e] of Object.entries(prev)) {
 		const s = bySid.get(sid);
-		const sandboxOnline = online.has(e.sandbox);
-		if (sandboxOnline && !s) continue; // gone from the list (`claude rm`): forget at once
-		const state: KeyState = sandboxOnline && s ? s.state : "offline";
+		const feedOnline = online.has(feedKey(e));
+		if (feedOnline && !s) continue; // gone from the list (e.g. `claude rm`): forget at once
+		const state: KeyState = feedOnline && s ? s.state : "offline";
 		const inactiveSince = isLive(state) ? null : isLive(e.state) || e.inactiveSince === null ? now : e.inactiveSince;
 		let slot = e.slot !== null && e.slot < slotCount ? e.slot : null;
 		if (slot !== null && inactiveSince !== null && now - inactiveSince >= timeoutMs) slot = null; // timed out
@@ -72,12 +73,12 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 			continue;
 		}
 		if (slot === null && !s) {
-			// Released, and its sandbox is offline (e.g. right after a plugin start, before any watcher
+			// Released, and its feed is offline (e.g. right after a plugin start, before any feed
 			// reported). Keep the entry unchanged, or the session would come back as "new" with a fresh X.
 			slots[sid] = { ...e, slot: null, state, inactiveSince };
 			continue;
 		}
-		slots[sid] = { slot, sandbox: e.sandbox, id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince };
+		slots[sid] = { slot, ...origin(e), id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince };
 		if (slot !== null) used.add(slot);
 	}
 
@@ -87,7 +88,7 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 	for (const s of sessions) {
 		if (s.sessionId in prev) continue;
 		if (isLive(s.state)) candidates.push(s);
-		else slots[s.sessionId] = { slot: null, sandbox: s.sandbox, id: s.id, name: s.name, state: s.state, inactiveSince: now };
+		else slots[s.sessionId] = { slot: null, ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: now };
 	}
 
 	// 3. Fill free keys in sort order. Spec (Overflow): when keys are scarce, a waiting blocked session
@@ -101,13 +102,13 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 	}
 	const winnerSet = new Set(winners);
 	[...winners].sort(byPlacement).forEach((s, i) => {
-		slots[s.sessionId] = { slot: free[i], sandbox: s.sandbox, id: s.id, name: s.name, state: s.state, inactiveSince: isLive(s.state) ? null : now };
+		slots[s.sessionId] = { slot: free[i], ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: isLive(s.state) ? null : now };
 	});
 	// Losers are still tracked (slot null) so a non-live one doesn't grab a key on a later snapshot.
 	const waiting: Session[] = [];
 	for (const s of candidates) {
 		if (winnerSet.has(s)) continue;
-		slots[s.sessionId] = { slot: null, sandbox: s.sandbox, id: s.id, name: s.name, state: s.state, inactiveSince: isLive(s.state) ? null : now };
+		slots[s.sessionId] = { slot: null, ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: isLive(s.state) ? null : now };
 		if (isLive(s.state)) waiting.push(s);
 	}
 	return { slots, waiting };

@@ -1,11 +1,12 @@
-// Per-sandbox watcher lifecycle (spec: "Sandbox lifetime").
-// The watcher's exec is also the keep-alive: hold the sandbox while a session is live,
-// let go after X without one, re-arm when someone uses the sandbox again.
+// Feed lifecycle (spec: "Sandbox lifetime").
+// A feed's long-lived exec is also the keep-alive: hold the environment while a session is live,
+// let go after X without one, re-arm when someone uses the environment again.
 
-export interface SandboxInfo {
+/** One environment as its host adapter lists it. */
+export interface EnvInfo {
 	name: string;
 	status: "running" | "stopped" | string;
-	/** `last_used_at` from `sbx ls`, epoch ms. */
+	/** Last use as the host reports it (sbx: `last_used_at`), epoch ms. */
 	lastUsedAt: number;
 }
 
@@ -24,15 +25,17 @@ export type WatcherAction = "start" | "stop" | "none";
 export interface LifetimeConfig {
 	/** Idle stop after this long with no live session (ms). */
 	idleMs: number;
+	/** Host policy: false = never stop for idleness (nothing to let sleep). */
+	idleStop: boolean;
 	/** Don't restart a watcher that just exited on its own sooner than this (ms). */
 	restartBackoffMs: number;
 }
 
-export function decide(sb: SandboxInfo, w: WatcherState | undefined, now: number, cfg: LifetimeConfig): WatcherAction {
+export function decide(sb: EnvInfo, w: WatcherState | undefined, now: number, cfg: LifetimeConfig): WatcherAction {
 	if (w?.running) {
-		return now - w.lastLiveAt >= cfg.idleMs ? "stop" : "none";
+		return cfg.idleStop && now - w.lastLiveAt >= cfg.idleMs ? "stop" : "none";
 	}
-	// Only ever exec into a sandbox `sbx ls` just reported running: `sbx exec` would start a stopped one.
+	// Only ever exec into an environment its host just reported running: `sbx exec` would start a stopped one.
 	if (sb.status !== "running") return "none";
 	if (!w) return "start"; // first sight (plugin start or newly started sandbox)
 	if (w.idleStoppedAt !== null) return sb.lastUsedAt > w.idleStoppedAt ? "start" : "none"; // re-arm on use

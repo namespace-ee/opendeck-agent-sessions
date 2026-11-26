@@ -4,8 +4,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OpenDeckClient, parseLaunchArgs } from "./opendeck.ts";
 import { Controller, type Persisted } from "./controller.ts";
-import { installHooks, sbxLs, startWatcher, type SbxConfig } from "./adapters/sbx.ts";
-import { closeWindow, focusWindow, isKonsole, openAttach, setAttention, setWindowTitle, windowTitle, type DesktopConfig } from "./adapters/desktop.ts";
+import { SbxHost } from "./hosts/sbx.ts";
+import { ClaudeAgent } from "./agents/claude.ts";
+import { Plasma6Ui } from "./ui/plasma6.ts";
 
 export const ACTION_SUFFIX = ".session";
 
@@ -14,16 +15,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pluginId = args.pluginUUID.replace(/\.sdPlugin$/, "");
 const actionUUID = pluginId + ACTION_SUFFIX;
 
-const sbxCfg: SbxConfig = {
-	sbx: process.env.DECK_SBX ?? "sbx",
-	watcherScript: readFileSync(join(root, "scripts/deck-watch.sh"), "utf8"),
-	installScript: readFileSync(join(root, "scripts/install-hooks.sh"), "utf8"),
-};
-const deskCfg: DesktopConfig = {
-	konsole: process.env.DECK_KONSOLE ?? "konsole",
-	sbx: sbxCfg.sbx,
-	qdbus: process.env.DECK_QDBUS ?? "qdbus6",
-};
+// Composition root: one UI, the hosts, the agents. Each is replaceable on its own.
+const hosts = [new SbxHost(process.env.DECK_SBX ?? "sbx")];
+const agents = [
+	new ClaudeAgent({
+		watcher: readFileSync(join(root, "scripts/deck-watch.sh"), "utf8"),
+		installHooks: readFileSync(join(root, "scripts/install-hooks.sh"), "utf8"),
+	}),
+];
+const ui = new Plasma6Ui({ konsole: process.env.DECK_KONSOLE ?? "konsole", qdbus: process.env.DECK_QDBUS ?? "qdbus6" });
 
 const client = new OpenDeckClient(args);
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
@@ -44,16 +44,9 @@ const controller = new Controller({
 		console.error(m);
 		client.log(m);
 	},
-	sbxLs: () => sbxLs(sbxCfg),
-	installHooks: (sb) => installHooks(sbxCfg, sb),
-	startWatcher: (sb, onLine, onExit) => startWatcher(sbxCfg, sb, onLine, onExit),
-	isWindow: (pid) => isKonsole(pid),
-	openAttach: (sb, id, title) => openAttach(deskCfg, sb, id, title),
-	closeWindow: (pid) => closeWindow(pid),
-	focusWindow: (pid) => focusWindow(deskCfg, pid),
-	setWindowTitle: (pid, title) => setWindowTitle(deskCfg, pid, title),
-	setAttention: (pid, on) => setAttention(deskCfg, pid, on),
-	windowTitle,
+	hosts,
+	agents,
+	ui,
 });
 
 let loaded = false;

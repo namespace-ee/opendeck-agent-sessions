@@ -1,22 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseSbxLs, parseWatcherLine } from "../src/core/snapshot.ts";
+import { parseWatcherLine } from "../src/core/claude.ts";
+import { parseSbxLs } from "../src/core/sbx.ts";
 
 test("parses a real watcher snap line", () => {
 	const line = `{"t":"snap","at":1795683937857,"sessions":[{"id":"7fad2188","sessionId":"7fad2188-aaaa","name":"t9-v2","cwd":"/x","startedAt":1795683932000,"state":"done","status":"idle"}]}`;
-	const r = parseWatcherLine("deck", line);
+	const r = parseWatcherLine(line);
 	assert.deepEqual(r, {
 		t: "snap",
 		at: 1795683937857,
-		sessions: [{ sandbox: "deck", id: "7fad2188", sessionId: "7fad2188-aaaa", name: "t9-v2", startedAt: 1795683932000, state: "done" }],
+		sessions: [{ id: "7fad2188", sessionId: "7fad2188-aaaa", name: "t9-v2", startedAt: 1795683932000, state: "done" }],
 	});
 });
 
 test("heartbeat, garbage and unknown states", () => {
-	assert.deepEqual(parseWatcherLine("d", `{"t":"hb","at":5}`), { t: "hb", at: 5 });
-	assert.equal(parseWatcherLine("d", "bash: claude: command not found"), null);
-	assert.equal(parseWatcherLine("d", `{"t":"other"}`), null);
-	const r = parseWatcherLine("d", `{"t":"snap","at":1,"sessions":[{"id":"a","sessionId":"a1","state":"thinking"},{"id":3}]}`);
+	assert.deepEqual(parseWatcherLine(`{"t":"hb","at":5}`), { t: "hb", at: 5 });
+	assert.equal(parseWatcherLine("bash: claude: command not found"), null);
+	assert.equal(parseWatcherLine(`{"t":"other"}`), null);
+	const r = parseWatcherLine(`{"t":"snap","at":1,"sessions":[{"id":"a","sessionId":"a1","state":"thinking"},{"id":3}]}`);
 	assert.equal(r?.t, "snap");
 	if (r?.t === "snap") {
 		assert.equal(r.sessions.length, 1, "malformed row skipped");

@@ -9,12 +9,20 @@ Spec: the Claude Doc "opendeck-plasma-sbx-claude". Research and measurements beh
 
 ## Layout
 
+Three kinds of adapter, each replaceable on its own: a **UI** shows a session's terminal, a **host** is where
+sessions run, an **agent** runs them. The controller knows them only through their interfaces.
+
 | Path | What |
 |---|---|
-| `plugin/src/core/` | Pure logic, no I/O: slot assignment, watcher lifetime, parsers |
-| `plugin/src/` | OpenAction protocol client, controller, key renderer, entry point |
-| `plugin/src/adapters/` | `sbx` calls; Konsole windows and KWin focus |
-| `watcher/` | In-sandbox scripts: `deck-watch.sh` (session snapshots), `install-hooks.sh` (nudge hooks) |
+| `plugin/src/plugin.ts` | Entry point and composition root: picks the UI, hosts and agents |
+| `plugin/src/controller.ts` | Environments, feeds, keys, slots, windows, settings |
+| `plugin/src/core/` | Pure logic, no I/O: slot assignment, feed lifetime, parsers |
+| `plugin/src/ui/` | UI adapters: `plasma6.ts` (Konsole windows, KWin focus) |
+| `plugin/src/hosts/` | Host adapters: `sbx.ts` (Docker sandboxes) |
+| `plugin/src/agents/` | Agent adapters: `claude.ts` (watcher, nudge hooks, `claude attach`) |
+| `plugin/src/sys/` | Process helpers shared by UI and host adapters |
+| `plugin/src/opendeck.ts`, `render.ts` | OpenAction protocol client, key images |
+| `watcher/` | Claude's in-sandbox scripts: `deck-watch.sh` (session snapshots), `install-hooks.sh` (nudge hooks) |
 | `tools/` | For users: `install-plugin.sh`, `virtual-deck.sh` |
 | `dev/` | For development: headless OpenDeck session, fakes for `sbx`/`claude`/`konsole`/`qdbus6` |
 | `docs/` | Install guide, virtual deck, findings, research |
@@ -24,7 +32,7 @@ Spec: the Claude Doc "opendeck-plasma-sbx-claude". Research and measurements beh
 ```
 cd plugin
 npm ci
-npm test          # builds dist/, then 44 tests: unit + end-to-end against a fake OpenDeck
+npm test          # builds dist/, then unit + end-to-end tests against a fake OpenDeck
 npm run build     # dist/dev.opendeck-agent-sessions.sdPlugin
 watcher/test/install-hooks.test.sh   # hook installer
 watcher/test/e2e-local.sh            # watcher + hooks against one real local session

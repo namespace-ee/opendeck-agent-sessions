@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decide, noteSnapshot, type WatcherState } from "../src/core/lifetime.ts";
 
-const cfg = { idleMs: 1000, restartBackoffMs: 100 };
+const cfg = { idleMs: 1000, restartBackoffMs: 100, idleStop: true };
 const running = (lastUsedAt = 0) => ({ name: "a", status: "running", lastUsedAt });
 const stopped = { name: "a", status: "stopped", lastUsedAt: 0 };
 const w = (p: Partial<WatcherState>): WatcherState => ({ running: false, lastLiveAt: 0, idleStoppedAt: null, exitedAt: null, ...p });

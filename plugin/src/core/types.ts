@@ -1,23 +1,35 @@
 // Shared types for the pure core. Nothing in src/core does I/O.
 
-/** `state` as reported by `claude agents --json --all`. */
+/** A session's state as the deck shows it. Each agent adapter maps its agent's own states onto these. */
 export type SessionState = "working" | "blocked" | "done" | "failed" | "stopped";
 
-/** What a key shows. `offline` = its sandbox stopped or its watcher is gone. */
+/** What a key shows. `offline` = the session's feed is gone (environment stopped, or its watcher died). */
 export type KeyState = SessionState | "offline";
 
-/** One background session from a watcher snapshot, tagged with its sandbox. */
-export interface Session {
-	sandbox: string;
-	/** Short id, as `claude attach <id>` takes it. */
+/** One session as an agent adapter reports it. */
+export interface AgentSession {
+	/** What the agent's attach command takes. */
 	id: string;
-	/** Full session UUID: the stable key for slot persistence. */
+	/** Stable UUID: the key for slot persistence. */
 	sessionId: string;
 	name: string;
 	/** Epoch ms. */
 	startedAt: number;
 	state: SessionState;
 }
+
+/** Where a session runs: a host adapter, one of its environments, and the agent adapter that reports it. */
+export interface Origin {
+	host: string;
+	env: string;
+	agent: string;
+}
+
+/** A session tagged with its origin (the controller adds the tags). */
+export interface Session extends AgentSession, Origin {}
+
+/** One feed = one agent in one environment of one host. */
+export const feedKey = (o: Origin): string => `${o.host}/${o.env}/${o.agent}`;
 
 /** A placed key of our action, from willAppear coordinates. */
 export interface KeyPos {

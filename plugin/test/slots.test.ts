@@ -1,17 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assign, orderSlots, swapSlots, type SlotMap } from "../src/core/slots.ts";
-import type { Session, SessionState } from "../src/core/types.ts";
+import { feedKey, type Session, type SessionState } from "../src/core/types.ts";
 
 const MIN = 60_000;
 const X = 30 * MIN;
 let seq = 0;
-const s = (sandbox: string, startedAt: number, state: SessionState = "working"): Session => {
-	const sessionId = `${sandbox}-${startedAt}-${++seq}`;
-	return { sandbox, id: sessionId.slice(0, 8), sessionId, name: sessionId, startedAt, state };
+const s = (env: string, startedAt: number, state: SessionState = "working"): Session => {
+	const sessionId = `${env}-${startedAt}-${++seq}`;
+	return { host: "sbx", env, agent: "claude", id: sessionId.slice(0, 8), sessionId, name: sessionId, startedAt, state };
 };
-const run = (prev: SlotMap, sessions: Session[], now = 0, slotCount = 4, online = new Set(sessions.map((x) => x.sandbox))) =>
+const run = (prev: SlotMap, sessions: Session[], now = 0, slotCount = 4, online = new Set(sessions.map(feedKey))) =>
 	assign({ prev, sessions, online, slotCount, now, timeoutMs: X });
+const on = (env: string) => feedKey({ host: "sbx", env, agent: "claude" });
 const slotOf = (m: SlotMap, x: Session) => m[x.sessionId]?.slot;
 
 test("swapSlots exchanges two keys' sessions; an empty key takes the other's session; result stays sticky", () => {
@@ -113,10 +114,10 @@ test("working and blocked never time out", () => {
 test("offline sandbox: keys stay, show offline, time out after X", () => {
 	const a1 = s("a", 1, "working"), b1 = s("b", 1, "working");
 	const r1 = run({}, [a1, b1], 0);
-	const r2 = run(r1.slots, [b1], 5, 4, new Set(["b"])); // a's watcher gone
+	const r2 = run(r1.slots, [b1], 5, 4, new Set([on("b")])); // a's watcher gone
 	assert.equal(r2.slots[a1.sessionId].state, "offline");
 	assert.equal(slotOf(r2.slots, a1), 0);
-	const r3 = run(r2.slots, [b1], 5 + X, 4, new Set(["b"]));
+	const r3 = run(r2.slots, [b1], 5 + X, 4, new Set([on("b")]));
 	assert.equal(slotOf(r3.slots, a1), null, "released while offline: key freed, entry kept");
 	assert.equal(slotOf(r3.slots, b1), 1);
 });
@@ -139,7 +140,7 @@ test("overflow: a blocked session takes a scarce key first, the rest follow sort
 	assert.equal(slotOf(r.slots, b), 1);
 	assert.deepEqual(r.waiting.map((x) => x.sessionId), [w.sessionId]);
 	// the waiting working session takes the next key that frees up
-	const r1 = run(r.slots, [w, b], 1, 2, new Set(["a", "b"])); // d removed (claude rm)
+	const r1 = run(r.slots, [w, b], 1, 2, new Set([on("a"), on("b")])); // d removed (claude rm)
 	assert.equal(slotOf(r1.slots, w), 0);
 	const w2 = s("c", 1, "working");
 	const r2 = run(r.slots, [d, w, b, w2], 1, 2);
@@ -151,7 +152,7 @@ test("waiting session takes the next freed key", () => {
 	const a = s("a", 1, "working"), b = s("b", 1, "working");
 	const r1 = run({}, [a, b], 0, 1);
 	assert.equal(slotOf(r1.slots, a), 0);
-	const r2 = run(r1.slots, [b], 1, 1, new Set(["a", "b"])); // a removed (claude rm), its sandbox still online
+	const r2 = run(r1.slots, [b], 1, 1, new Set([on("a"), on("b")])); // a removed (claude rm), its sandbox still online
 	assert.equal(slotOf(r2.slots, b), 0);
 });
 

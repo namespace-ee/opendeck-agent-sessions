@@ -1,53 +1,83 @@
-// Controller lifetime rules with fake deps and a fake clock (spec: "Sandbox lifetime", heartbeat).
+// Controller rules with fake host/agent/UI adapters and a fake clock (spec: "Sandbox lifetime", heartbeat;
+// architecture: feeds per host/env/agent, attach = UI ∘ host ∘ agent).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Controller, type Deps } from "../src/controller.ts";
+import { Controller, type Deps, type Persisted } from "../src/controller.ts";
+import type { AgentAdapter, FeedSink } from "../src/agents/agent.ts";
+import type { HostAdapter } from "../src/hosts/host.ts";
+import type { UiAdapter } from "../src/ui/ui.ts";
+import type { AgentSession, SessionState } from "../src/core/types.ts";
 
 const MIN = 60_000;
 
-function setup(status = "running") {
+interface FakeFeed { agent: string; env: string; sink: FeedSink; alive: boolean; silent: boolean; onExit: (c: number | null) => void }
+
+function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean } = {}) {
 	let now = 1_000_000;
-	let lastUsed = new Date(now).toISOString();
+	let lastUsed = now;
 	let sbStatus = status;
 	const started: string[] = [];
 	const stopped: string[] = [];
-	const watchers: Array<{ onLine: (l: string) => void; onExit: (c: number | null) => void; alive: boolean; silent?: boolean }> = [];
+	const watchers: FakeFeed[] = [];
+	const opened: Array<{ title: string; argv: string[] }> = [];
+	let persisted: Persisted = {};
+	const host: HostAdapter = {
+		id: "fh",
+		policy: { idleStop: opts.idleStop ?? true, agentSetup: "auto" },
+		list: async () => [{ name: "a", status: sbStatus, lastUsedAt: lastUsed }],
+		label: (env) => `[${env}]`,
+		run: async () => ({ code: 0, stdout: "", stderr: "" }),
+		spawn: () => { throw new Error("agents in these tests don't spawn"); },
+		interactiveArgv: (env, argv) => ["host-exec", env, ...argv],
+	};
+	const agent = (id: string): AgentAdapter => ({
+		id,
+		detectCmd: "true",
+		setup: async () => ({ ok: true }),
+		start: (_h, env, _o, sink) => {
+			started.push(env);
+			const w: FakeFeed = { agent: id, env, sink, alive: true, silent: false, onExit: (c) => { w.alive = false; sink.exit(c); } };
+			watchers.push(w);
+			return { stop: () => { stopped.push(env); w.onExit(143); } };
+		},
+		attachArgv: (sid) => [`${id}-attach`, sid],
+	});
+	const ui: UiAdapter = {
+		id: "fui",
+		open: async (title, argv) => { opened.push({ title, argv }); return `w:${opened.length}`; },
+		isOpen: () => false,
+		refresh: async () => {},
+		close: () => {},
+		focus: async () => {},
+		setTitle: async () => {},
+		setAttention: async () => {},
+		windowTitle: (a, b, c) => `${a} • ${b} • ${c}`,
+	};
 	const deps: Deps = {
 		now: () => now,
 		setImage: () => {},
 		showAlert: () => {},
-		persist: () => {},
+		persist: (p) => { persisted = p; },
 		log: (m) => process.env.DECK_TEST_LOG && console.log("LOG", m),
-		sbxLs: async () => JSON.stringify([{ name: "a", status: sbStatus, last_used_at: lastUsed }]),
-		installHooks: async () => ({ ok: true }),
-		startWatcher: (sb, onLine, onExit) => {
-			started.push(sb);
-			const w = { onLine, onExit: (c: number | null) => { w.alive = false; onExit(c); }, alive: true, silent: false };
-			watchers.push(w);
-			return { stop: () => { stopped.push(sb); w.onExit(143); } };
-		},
-		isWindow: () => false,
-		openAttach: () => undefined,
-		closeWindow: () => {},
-		focusWindow: async () => {},
-		setWindowTitle: async () => {},
-		setAttention: async () => {},
-		windowTitle: (a, b, c) => `${a} • ${b} • ${c}`,
+		hosts: [host],
+		agents: (opts.agents ?? ["claude"]).map(agent),
+		ui,
 	};
 	const c = new Controller(deps);
-	const snap = (state: string) =>
-		watchers.at(-1)!.onLine(JSON.stringify({ t: "snap", at: now, sessions: [{ id: "s1", sessionId: "s1-uuid", name: "s1", startedAt: 1, state }] }));
+	const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
+	const snap = (state: string, w: FakeFeed = watchers.at(-1)!, id = "s1") => w.sink.snapshot([session(id, state)]);
 	return {
-		c, started, stopped, watchers, snap,
-		// Like a real watcher, live ones print a heartbeat every 3 min of (fake) time unless made silent.
+		c, started, stopped, watchers, snap, opened,
+		persisted: () => persisted,
+		// Like a real feed, live ones send a heartbeat every 3 min of (fake) time unless made silent.
 		advance: (ms: number) => {
 			const end = now + ms;
 			while (now < end) {
 				now = Math.min(end, now + 3 * MIN);
-				for (const w of watchers) if (w.alive && !w.silent) w.onLine(JSON.stringify({ t: "hb", at: now }));
+				for (const w of watchers) if (w.alive && !w.silent) w.sink.heartbeat();
 			}
 		},
-		use: () => { lastUsed = new Date(now).toISOString(); },
+		use: () => { lastUsed = now; },
 		setStatus: (s: string) => { sbStatus = s; },
 	};
 }
@@ -148,5 +178,60 @@ test("a watcher with no heartbeat for 2 refreshes + 30 s is replaced", async () 
 	r.advance(6000);
 	await r.c.tick(); // backoff over: new one
 	assert.equal(r.started.length, 2);
+	r.c.stop();
+});
+
+test("a short press opens the UI on the host's interactive wrapper around the agent's attach command", async () => {
+	const r = setup();
+	r.c.keyAppeared("k0", 0, 0);
+	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	await r.c.tick();
+	r.snap("working");
+	r.c.keyDown("k0");
+	r.c.keyUp("k0");
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(r.opened, [{ title: "[a] • s1 • working", argv: ["host-exec", "a", "claude-attach", "s1"] }]);
+	assert.deepEqual(r.persisted().windows, { "s1-uuid": "w:1" }, "window handle saved as the UI returned it");
+	r.c.stop();
+});
+
+test("two agents in one environment: one feed each, tagged with their agent", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
+	r.c.keyAppeared("k0", 0, 0);
+	r.c.keyAppeared("k1", 0, 1);
+	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	await r.c.tick();
+	assert.deepEqual(r.watchers.map((w) => w.agent), ["claude", "codex"]);
+	r.snap("working", r.watchers[0], "c1");
+	r.snap("blocked", r.watchers[1], "x1");
+	const slots = r.persisted().slots!;
+	assert.deepEqual([slots["c1-uuid"].agent, slots["x1-uuid"].agent], ["claude", "codex"]);
+	assert.deepEqual([slots["c1-uuid"].host, slots["x1-uuid"].env], ["fh", "a"]);
+	r.c.stop();
+});
+
+test("one feed dying turns only its own sessions offline", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
+	r.c.keyAppeared("k0", 0, 0);
+	r.c.keyAppeared("k1", 0, 1);
+	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	await r.c.tick();
+	r.snap("working", r.watchers[0], "c1");
+	r.snap("working", r.watchers[1], "x1");
+	r.watchers[1].onExit(1);
+	const slots = r.persisted().slots!;
+	assert.equal(slots["c1-uuid"].state, "working");
+	assert.equal(slots["x1-uuid"].state, "offline");
+	r.c.stop();
+});
+
+test("a host with idleStop off never stops a feed for idleness", async () => {
+	const r = setup("running", { idleStop: false });
+	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30 } });
+	await r.c.tick();
+	r.snap("done");
+	r.advance(120 * MIN);
+	await r.c.tick();
+	assert.deepEqual(r.stopped, []);
 	r.c.stop();
 });
