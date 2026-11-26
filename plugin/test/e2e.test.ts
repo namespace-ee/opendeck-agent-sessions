@@ -129,6 +129,25 @@ test("claude rm frees the key at once", async () => {
 	assert.equal(od.label("k01"), "blocked");
 });
 
+test("settings panel: shows current settings, saves a change, rejects out-of-range values", async () => {
+	const toPI = () => od.sent.filter((m) => m.event === "sendToPropertyInspector");
+	od.send({ event: "propertyInspectorDidAppear", action: od.actionUUID, context: "k00", device: "vd" });
+	await od.waitFor(() => toPI().length >= 1, 3000, "settings to the panel");
+	assert.deepEqual(toPI()[0].payload, { type: "settings", settings: { timeoutMinutes: 30, lsIntervalSeconds: 30, longPressMs: 600 } });
+	assert.equal(toPI()[0].context, "k00");
+
+	od.send({ event: "sendToPlugin", action: od.actionUUID, context: "k00", payload: { type: "set", settings: { timeoutMinutes: 5 } } });
+	await od.waitFor(() => toPI().length >= 2, 3000, "save reply");
+	assert.equal((toPI()[1].payload as { saved: boolean }).saved, true);
+	await od.waitFor(() => (od.globalSettings.settings as { timeoutMinutes?: number } | undefined)?.timeoutMinutes === 5, 3000, "persisted");
+
+	od.send({ event: "sendToPlugin", action: od.actionUUID, context: "k00", payload: { type: "set", settings: { longPressMs: 50 } } });
+	await od.waitFor(() => toPI().length >= 3, 3000, "reject reply");
+	const p = toPI()[2].payload as { error?: string; settings: { longPressMs: number } };
+	assert.match(p.error ?? "", /longPressMs must be 200–3000/);
+	assert.equal(p.settings.longPressMs, 600, "unchanged");
+});
+
 test("killing the plugin (SIGKILL) also ends its watcher, so no sandbox is kept awake", async () => {
 	// processes holding the watcher's FIFO open = live watchers
 	const fifoUsers = () => {

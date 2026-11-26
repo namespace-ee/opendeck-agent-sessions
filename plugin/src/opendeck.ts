@@ -36,7 +36,7 @@ export interface InboundEvent {
 	action?: string;
 	context?: string;
 	device?: string;
-	payload?: InstancePayload & { settings?: Record<string, unknown> };
+	payload?: InstancePayload & { settings?: Record<string, unknown>; type?: string };
 }
 
 export type Handler = (e: InboundEvent) => void;
@@ -98,6 +98,9 @@ export class OpenDeckClient {
 	}
 	setGlobalSettings(payload: object): void {
 		this.send({ event: "setGlobalSettings", context: this.args.pluginUUID, payload });
+	}
+	sendToPropertyInspector(action: string, context: string, payload: object): void {
+		this.send({ event: "sendToPropertyInspector", action, context, payload });
 	}
 	log(message: string): void {
 		this.send({ event: "logMessage", payload: { message } });

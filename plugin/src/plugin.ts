@@ -76,6 +76,19 @@ client.on((e) => {
 		case "keyUp":
 			controller.keyUp(e.context);
 			break;
+		case "propertyInspectorDidAppear":
+			client.sendToPropertyInspector(actionUUID, e.context, { type: "settings", settings: controller.getSettings() });
+			break;
+		case "sendToPlugin": {
+			const p = e.payload ?? {};
+			if (p.type === "set") {
+				const r = controller.updateSettings(p.settings);
+				client.sendToPropertyInspector(actionUUID, e.context, { type: "settings", settings: r.settings, saved: !r.error, error: r.error });
+			} else if (p.type === "get") {
+				client.sendToPropertyInspector(actionUUID, e.context, { type: "settings", settings: controller.getSettings() });
+			}
+			break;
+		}
 	}
 });
 

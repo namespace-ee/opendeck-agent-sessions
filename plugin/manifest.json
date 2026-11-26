@@ -17,6 +17,7 @@
 			"Tooltip": "One key of the session block. Place several; they fill row by row.",
 			"Icon": "icons/action",
 			"Controllers": ["Keypad"],
+			"PropertyInspectorPath": "pi/settings.html",
 			"SupportedInMultiActions": false,
 			"States": [{ "Image": "icons/action" }]
 		}

@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Claude session settings</title>
+<style>
+	:root { color-scheme: dark; }
+	body { margin: 0; padding: 10px 14px; font: 13px system-ui, sans-serif; background: transparent; color: #d0d0d0; }
+	.row { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 8px; margin: 8px 0; }
+	label { line-height: 1.3; }
+	small { display: block; color: #8b8b8b; font-size: 11px; }
+	input { width: 100%; box-sizing: border-box; padding: 4px 6px; background: #3d3d3d; color: #e6e6e6;
+	        border: 1px solid #555; border-radius: 3px; font: inherit; }
+	input:invalid { border-color: #da3633; }
+	#status { min-height: 16px; margin-top: 6px; font-size: 11px; color: #8b8b8b; }
+	#status.err { color: #ff7b72; }
+</style>
+</head>
+<body>
+<p style="margin:0 0 6px">These settings apply to every Claude session key.</p>
+<div class="row">
+	<label for="timeoutMinutes">Free key after (X)<small>minutes a done, failed, stopped or offline session keeps its key</small></label>
+	<input id="timeoutMinutes" type="number" min="1" max="1440" step="1">
+</div>
+<div class="row">
+	<label for="lsIntervalSeconds">Look for sandboxes every<small>seconds between <code>sbx ls</code> calls</small></label>
+	<input id="lsIntervalSeconds" type="number" min="10" max="600" step="1">
+</div>
+<div class="row">
+	<label for="longPressMs">Long press after<small>milliseconds held</small></label>
+	<input id="longPressMs" type="number" min="200" max="3000" step="50">
+</div>
+<div id="status">Connecting…</div>
+<script>
+// Stream Deck / OpenAction property inspector. The host calls connectElgatoStreamDeckSocket().
+// Settings are plugin-wide: they go to the plugin with sendToPlugin, which validates, applies and saves
+// them, and answers with the settings in effect (sendToPropertyInspector).
+const FIELDS = ["timeoutMinutes", "lsIntervalSeconds", "longPressMs"];
+let ws, piUUID, action;
+const status = (text, err) => { const s = document.getElementById("status"); s.textContent = text; s.className = err ? "err" : ""; };
+
+function send(payload) {
+	ws.send(JSON.stringify({ event: "sendToPlugin", action, context: piUUID, payload }));
+}
+
+function show(settings) {
+	for (const f of FIELDS) if (settings[f] !== undefined && document.activeElement?.id !== f) document.getElementById(f).value = settings[f];
+}
+
+window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent, info, actionInfo) => {
+	piUUID = uuid;
+	try { action = JSON.parse(actionInfo).action; } catch { action = undefined; }
+	ws = new WebSocket("ws://127.0.0.1:" + port);
+	ws.onopen = () => {
+		ws.send(JSON.stringify({ event: registerEvent, uuid }));
+		send({ type: "get" });
+	};
+	ws.onclose = () => status("Disconnected from OpenDeck", true);
+	ws.onmessage = (m) => {
+		const msg = JSON.parse(m.data);
+		if (msg.event !== "sendToPropertyInspector" || !msg.payload) return;
+		const p = msg.payload;
+		if (p.type === "settings") {
+			show(p.settings);
+			status(p.error ? p.error : p.saved ? "Saved" : "", !!p.error);
+		}
+	};
+};
+
+for (const f of FIELDS) {
+	document.getElementById(f).addEventListener("change", (e) => {
+		const el = e.target;
+		if (!el.checkValidity()) return status(`${el.min}–${el.max} allowed`, true);
+		send({ type: "set", settings: { [f]: Number(el.value) } });
+	});
+}
+</script>
+</body>
+</html>

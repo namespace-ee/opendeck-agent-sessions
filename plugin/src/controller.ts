@@ -15,6 +15,27 @@ export interface Settings {
 }
 export const DEFAULT_SETTINGS: Settings = { timeoutMinutes: 30, lsIntervalSeconds: 30, longPressMs: 600 };
 
+/** Allowed range per setting (the settings panel uses the same limits). */
+export const SETTING_LIMITS: Record<keyof Settings, [number, number]> = {
+	timeoutMinutes: [1, 1440],
+	lsIntervalSeconds: [10, 600],
+	longPressMs: [200, 3000],
+};
+
+/** Keeps known keys with an integer value inside its range; returns the clean part and what was rejected. */
+export function validateSettings(input: unknown): { ok: Partial<Settings>; rejected: string[] } {
+	const ok: Partial<Settings> = {};
+	const rejected: string[] = [];
+	if (!input || typeof input !== "object") return { ok, rejected };
+	for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+		const lim = SETTING_LIMITS[k as keyof Settings];
+		if (!lim) continue;
+		if (typeof v === "number" && Number.isInteger(v) && v >= lim[0] && v <= lim[1]) ok[k as keyof Settings] = v;
+		else rejected.push(`${k} must be ${lim[0]}–${lim[1]}`);
+	}
+	return { ok, rejected };
+}
+
 /** What the controller persists in the plugin's global settings. */
 export interface Persisted {
 	slots?: SlotMap;
@@ -78,7 +99,7 @@ export class Controller {
 	load(p: Persisted): void {
 		this.slots = p.slots ?? {};
 		this.windows = p.windows ?? {};
-		this.settings = { ...DEFAULT_SETTINGS, ...(p.settings ?? {}) };
+		this.settings = { ...DEFAULT_SETTINGS, ...validateSettings(p.settings).ok };
 		this.ready = true;
 		this.d.log(
 			`started: ${this.keys.size} key(s) placed, ${Object.keys(this.slots).length} remembered session(s); ` +
@@ -88,6 +109,26 @@ export class Controller {
 		void this.tick();
 		this.timer = setInterval(() => void this.tick(), this.settings.lsIntervalSeconds * 1000);
 		this.timer.unref?.();
+	}
+
+	getSettings(): Settings {
+		return { ...this.settings };
+	}
+
+	/** From the settings panel. Applies at once (timeouts, sbx interval, long press) and saves. */
+	updateSettings(input: unknown): { settings: Settings; error?: string } {
+		const { ok, rejected } = validateSettings(input);
+		const before = this.settings.lsIntervalSeconds;
+		this.settings = { ...this.settings, ...ok };
+		if (Object.keys(ok).length) this.d.log(`settings: ${JSON.stringify(ok)}`);
+		if (this.ready && this.settings.lsIntervalSeconds !== before) {
+			if (this.timer) clearInterval(this.timer);
+			this.timer = setInterval(() => void this.tick(), this.settings.lsIntervalSeconds * 1000);
+			this.timer.unref?.();
+		}
+		this.update(); // a shorter X frees keys now
+		this.save();
+		return { settings: this.getSettings(), error: rejected.length ? rejected.join("; ") : undefined };
 	}
 
 	stop(): void {
