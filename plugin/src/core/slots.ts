@@ -71,8 +71,14 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 		if (slot !== null) used.add(slot);
 	}
 
-	// 2. New sessions.
-	for (const s of sessions) if (!(s.sessionId in prev)) candidates.push(s);
+	// 2. New sessions. One that is already done/failed/stopped at first sight gets no key (user decision):
+	//    its finish time is unknown, so X can't be applied. It is tracked without a key and gets one only
+	//    if it becomes working/blocked again.
+	for (const s of sessions) {
+		if (s.sessionId in prev) continue;
+		if (isLive(s.state)) candidates.push(s);
+		else slots[s.sessionId] = { slot: null, sandbox: s.sandbox, id: s.id, name: s.name, state: s.state, inactiveSince: now };
+	}
 
 	// 3. Fill free keys in sort order. Spec (Overflow): when keys are scarce, a waiting blocked session
 	//    takes the next free key first. Winners land in sort order.

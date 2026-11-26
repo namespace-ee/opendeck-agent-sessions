@@ -27,6 +27,12 @@ Facts found while building; none changes the design. Suggested placement in brac
    `claude agents --json --all` as-is (working, blocked, done, failed, stopped) plus offline.
    Note: Claude's agent view groups finished sessions as "completed"; the JSON state stays "done".
 
-6. Defaults the spec leaves open (awaiting the user's confirmation)
+6. Sessions already finished at first sight get no key [Slots and ordering] — decided by the user
+   `claude agents --json` has no finish time, so X can't be applied to a session first seen as
+   done/failed/stopped (plugin start, new sandbox). Such a session gets no key; it gets one only if it
+   becomes working/blocked again. A session seen live keeps its key for X after it finishes. Keys freed by
+   the timeout stay free across plugin restarts.
+
+7. Defaults the spec leaves open (awaiting the user's confirmation)
    Plugin ID `dev.opendeck-plasma-sbx-claude`; long press fires at 600 ms while held; X and other
    values have no settings screen yet (edited in OpenDeck's settings file for the plugin).

@@ -61,6 +61,18 @@ test("done session keeps its key until X, then releases and does not come back",
 	assert.equal(slotOf(r5.slots, a1), null, "stays released, not re-added as new");
 });
 
+test("first sight: a session already done/failed/stopped gets no key, until it is live again", () => {
+	const done = s("a", 1, "done"), failed = s("a", 2, "failed"), stopped = s("a", 3, "stopped"), w = s("a", 4, "working");
+	const r1 = run({}, [done, failed, stopped, w], 0);
+	assert.deepEqual([done, failed, stopped].map((x) => slotOf(r1.slots, x)), [null, null, null]);
+	assert.equal(slotOf(r1.slots, w), 0, "the live one takes the first key");
+	assert.deepEqual(r1.waiting, [], "finished ones don't count as waiting");
+	const r2 = run(r1.slots, [done, failed, stopped, w], 10 * X);
+	assert.equal(slotOf(r2.slots, done), null, "still no key later");
+	const r3 = run(r2.slots, [{ ...done, state: "working" }, failed, stopped, w], 10 * X + 1);
+	assert.equal(slotOf(r3.slots, done), 1, "got a key once working again");
+});
+
 test("a released session stays released across its sandbox going offline and back (plugin restart)", () => {
 	const a1 = s("a", 1, "done");
 	const r1 = run({}, [a1], 0);
@@ -109,7 +121,7 @@ test("sandbox back online restores state on the same key", () => {
 });
 
 test("overflow: a blocked session takes a scarce key first, the rest follow sort order; live losers wait", () => {
-	const d = s("a", 1, "done"), w = s("a", 2, "working"), b = s("b", 1, "blocked");
+	const d = s("a", 1, "working"), w = s("a", 2, "working"), b = s("b", 1, "blocked");
 	const r = run({}, [d, w, b], 0, 2);
 	assert.equal(slotOf(r.slots, d), 0, "sort order among non-blocked: a/1 before a/2");
 	assert.equal(slotOf(r.slots, w), null);
