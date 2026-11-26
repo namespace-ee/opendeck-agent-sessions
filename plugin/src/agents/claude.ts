@@ -1,6 +1,7 @@
 // Claude Code agent. Feed: watcher/deck-watch.sh, sent as `bash -c <script>` into the environment, prints
-// snapshots of `claude agents --json --all`. Setup: watcher/install-hooks.sh merges nudge hooks into
-// ~/.claude/settings.json so changes show within a second. Attach: `claude attach <id>`.
+// snapshots of `claude agents --json --all`, read whenever the files that list is built from change.
+// Setup: removes the nudge hooks earlier versions merged into ~/.claude/settings.json; the watcher no
+// longer needs them. Attach: `claude attach <id>`.
 import { createInterface } from "node:readline";
 import { parseWatcherLine } from "../core/claude.ts";
 import type { HostAdapter } from "../hosts/host.ts";
@@ -9,13 +10,13 @@ import type { AgentAdapter, Feed, FeedOptions, FeedSink, SetupResult } from "./a
 export interface ClaudeScripts {
 	/** watcher/deck-watch.sh */
 	watcher: string;
-	/** watcher/install-hooks.sh */
+	/** watcher/install-hooks.sh (setup runs its `uninstall`) */
 	installHooks: string;
 }
 
 export interface ClaudeOptions {
-	/** Watcher refresh and heartbeat interval (default 180 s; each refresh costs the sandbox ~0.24 s CPU).
-	 *  Passed to the watcher as DECK_REFRESH, in whole seconds. */
+	/** Watcher heartbeat interval (default 180 s). Also its refresh interval in a sandbox without Node, where
+	 *  it can't watch files (each refresh costs ~0.24 s CPU). Passed as DECK_REFRESH, in whole seconds. */
 	heartbeatMs?: number;
 }
 
@@ -32,7 +33,7 @@ export class ClaudeAgent implements AgentAdapter {
 
 	async setup(host: HostAdapter, env: string): Promise<SetupResult> {
 		// The first exec into an idle sandbox can take 5–6 s: a longer budget than a plain listing.
-		const r = await host.run(env, ["bash", "-c", this.scripts.installHooks, "install-hooks", "install"], 20);
+		const r = await host.run(env, ["bash", "-c", this.scripts.installHooks, "install-hooks", "uninstall"], 20);
 		try {
 			return JSON.parse(r.stdout.trim().split("\n").pop() ?? "") as SetupResult;
 		} catch {

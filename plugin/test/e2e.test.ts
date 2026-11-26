@@ -2,7 +2,7 @@
 // Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync, readlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,7 @@ const row = (id: string, startedAt: number, state: string): Row & { kind: string
 });
 function setAgents(rows: Row[]): void {
 	writeFileSync(agentsFile, JSON.stringify(rows));
-	// nudge the watcher the way a hook does (non-blocking: the watcher holds the FIFO open)
+	// nudge the watcher the way its file notifier does (non-blocking: the watcher holds the FIFO open)
 	if (existsSync(fifo)) {
 		const fd = openSync(fifo, "w");
 		writeFileSync(fd, "\n");
@@ -37,11 +37,17 @@ const logLines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split
 let od: FakeOpenDeck;
 let keys: string[];
 
+// Settings as an earlier version left them: one of the user's hooks next to ours.
+const userHook = { matcher: "", hooks: [{ type: "command", command: "echo mine" }] };
+const deckHook = { matcher: "", hooks: [{ type: "command", command: ": DECK_HOOK; exit 0" }] };
+mkdirSync(join(home, ".claude"), { recursive: true });
+writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ theme: "auto", hooks: { Stop: [userHook, deckHook], SessionEnd: [deckHook] } }));
+
 before(async () => {
 	setAgents([row("aaaa1111", 1000, "working"), row("bbbb2222", 2000, "blocked")]);
 	od = new FakeOpenDeck(pluginDir, UUID, {
 		...process.env,
-		HOME: home, // the hook installer runs "inside the sandbox" = locally: keep it away from real settings
+		HOME: home, // setup and the watcher run "inside the sandbox" = locally: keep them away from real settings
 		DECK_SBX: join(fake, "sbx"),
 		DECK_KONSOLE: join(fake, "konsole"),
 		DECK_QDBUS: join(fake, "qdbus6"),
@@ -49,7 +55,6 @@ before(async () => {
 		DECK_FAKE_LOG: log,
 		DECK_FIFO: fifo,
 		DECK_DEBOUNCE: "0.05",
-		DECK_FOLLOWUP: "0.2",
 	});
 	await od.start();
 	keys = od.placeGrid(2, 5);
@@ -63,11 +68,10 @@ after(async () => {
 	}
 });
 
-test("installs the hooks in the sandbox's user settings", async () => {
-	const read = () => { try { return JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8")); } catch { return {}; } };
-	await od.waitFor(() => !!read().hooks, 8000, "hook install"); // installs alongside the watcher
-	const s = read();
-	assert.equal(Object.keys(s.hooks).length, 8);
+test("removes the nudge hooks earlier versions installed, keeps the user's", async () => {
+	const read = () => JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
+	await od.waitFor(() => !JSON.stringify(read()).includes("DECK_HOOK"), 8000, "hook removal"); // runs alongside the watcher
+	assert.deepEqual(read(), { theme: "auto", hooks: { Stop: [userHook] } });
 });
 
 test("first snapshot fills keys in sort order, the rest stay empty", async () => {

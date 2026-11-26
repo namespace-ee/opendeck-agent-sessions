@@ -19,10 +19,10 @@ sessions run, an **agent** runs them. The controller knows them only through the
 | `plugin/src/core/` | Pure logic, no I/O: slot assignment, feed lifetime, parsers |
 | `plugin/src/ui/` | UI adapters: `plasma6.ts` (Konsole windows, KWin focus) |
 | `plugin/src/hosts/` | Host adapters: `sbx.ts` (Docker sandboxes) |
-| `plugin/src/agents/` | Agent adapters: `claude.ts` (watcher, nudge hooks, `claude attach`), `codex.ts` (app-server proxy, `codex resume`) |
+| `plugin/src/agents/` | Agent adapters: `claude.ts` (file-notified watcher, `claude attach`), `codex.ts` (app-server proxy, `codex resume`) |
 | `plugin/src/sys/` | Process helpers shared by UI and host adapters |
 | `plugin/src/opendeck.ts`, `render.ts` | OpenAction protocol client, key images |
-| `watcher/` | Claude's in-sandbox scripts: `deck-watch.sh` (session snapshots), `install-hooks.sh` (nudge hooks) |
+| `watcher/` | Claude's in-sandbox scripts: `deck-watch.sh` (session snapshots on file changes), `install-hooks.sh` (removes hooks earlier versions installed) |
 | `tools/` | For users: `install-plugin.sh`, `virtual-deck.sh` |
 | `dev/` | For development: headless OpenDeck session, fakes for `sbx`/`claude`/`codex`/`konsole`/`qdbus6` |
 | `docs/` | Install guide, virtual deck, findings, research (`research/codex.md`: how the Codex daemon behaves) |
@@ -34,8 +34,9 @@ cd plugin
 npm ci
 npm test          # builds dist/, then unit + end-to-end tests against a fake OpenDeck
 npm run build     # dist/dev.opendeck-agent-sessions.sdPlugin
-watcher/test/install-hooks.test.sh   # hook installer
-watcher/test/e2e-local.sh            # watcher + hooks against one real local session
+watcher/test/install-hooks.test.sh   # hook installer/remover
+watcher/test/notify.test.sh          # reads `claude agents` only on relevant file changes
+watcher/test/e2e-local.sh            # watcher against one real local session, start to removal
 watcher/test/heartbeat.test.sh       # busy sandbox still sends heartbeats
 ```
 

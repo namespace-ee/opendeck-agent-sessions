@@ -26,9 +26,12 @@ panel was added.
 
 Within seconds the plugin finds your running sandboxes (`sbx ls`). In each one it checks which agents
 are installed (one `sbx exec`, again after the sandbox restarts) and starts a feed per agent:
-- **Claude Code:** installs the nudge hooks into the sandbox's `/home/agent/.claude/settings.json`
-  (merged, tagged `DECK_HOOK`, backup next to it as `settings.json.deck-backup`) and starts one watcher
-  (`sbx exec -i <sandbox> bash -c …`). Background sessions (`claude --bg`) get keys.
+- **Claude Code:** installs nothing. It starts one watcher (`sbx exec -i <sandbox> bash -c …`) that
+  watches the files under `/home/agent/.claude` that `claude agents` reads, and reads that list only
+  when one of them changes in a way that matters. This needs Node in the sandbox. Without Node, it
+  reads the list every 3 minutes. Background sessions (`claude --bg`) get keys. Earlier versions
+  installed nudge hooks (tagged `DECK_HOOK`) into `settings.json`; the plugin now removes them and
+  keeps everything else.
 - **Codex:** installs nothing. It starts the Codex daemon if no Codex session has yet and follows it
   through `sbx exec -i <sandbox> sh -c '… codex app-server proxy'`. Every interactive Codex session
   lives in that daemon, so every one gets a key: start `codex` in the sandbox and close the terminal
@@ -77,5 +80,6 @@ start OpenDeck.
 Log: `~/.local/share/opendeck/logs/plugins/dev.opendeck-agent-sessions.sdPlugin.log` (start, sandbox
 list, agents found per sandbox, hooks, feeds as `sbx/<sandbox>/<agent>`, session counts, errors).
 
-The hooks stay in the sandboxes after removing the plugin; to remove them from one:
+The plugin leaves nothing in the sandboxes. Hooks an earlier version installed are removed the next
+time the plugin connects; to remove them by hand:
 `sbx exec -i <sandbox> bash -c "$(cat watcher/install-hooks.sh)" install-hooks uninstall`.
