@@ -98,16 +98,19 @@ test("sandbox back online restores state on the same key", () => {
 	assert.equal(r3.slots[a1.sessionId].inactiveSince, null);
 });
 
-test("overflow: blocked beats working beats done; winners placed in sort order; live losers wait", () => {
+test("overflow: a blocked session takes a scarce key first, the rest follow sort order; live losers wait", () => {
 	const d = s("a", 1, "done"), w = s("a", 2, "working"), b = s("b", 1, "blocked");
 	const r = run({}, [d, w, b], 0, 2);
-	assert.equal(slotOf(r.slots, d), null);
-	assert.equal(slotOf(r.slots, w), 0);
+	assert.equal(slotOf(r.slots, d), 0, "sort order among non-blocked: a/1 before a/2");
+	assert.equal(slotOf(r.slots, w), null);
 	assert.equal(slotOf(r.slots, b), 1);
-	assert.deepEqual(r.waiting, []);
+	assert.deepEqual(r.waiting.map((x) => x.sessionId), [w.sessionId]);
+	// the waiting working session takes the next key that frees up
+	const r1 = run(r.slots, [w, b], 1, 2, new Set(["a", "b"])); // d removed (claude rm)
+	assert.equal(slotOf(r1.slots, w), 0);
 	const w2 = s("c", 1, "working");
 	const r2 = run(r.slots, [d, w, b, w2], 1, 2);
-	assert.deepEqual(r2.waiting.map((x) => x.sessionId), [w2.sessionId]);
+	assert.deepEqual(r2.waiting.map((x) => x.sessionId).sort(), [w.sessionId, w2.sessionId].sort());
 	assert.equal(slotOf(r2.slots, w2), null);
 });
 

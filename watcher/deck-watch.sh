@@ -1,6 +1,6 @@
 #!/bin/bash
 # deck-watch: runs inside a sandbox, started by the plugin as
-#   sbx exec <sandbox> bash -c "$(cat deck-watch.sh)"
+#   sbx exec -i <sandbox> bash -c "$(cat deck-watch.sh)"
 # Prints one JSON line per change of the background-session list, and a heartbeat per refresh:
 #   {"t":"snap","at":<ms>,"sessions":[{id,sessionId,name,startedAt,state,status}, ...]}
 #   {"t":"hb","at":<ms>}

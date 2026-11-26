@@ -69,12 +69,13 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 	// 2. New sessions.
 	for (const s of sessions) if (!(s.sessionId in prev)) candidates.push(s);
 
-	// 3. Fill free keys. When keys are scarce, live sessions (blocked first) win; winners land in sort order.
+	// 3. Fill free keys in sort order. Spec (Overflow): when keys are scarce, a waiting blocked session
+	//    takes the next free key first. Winners land in sort order.
 	const free: number[] = [];
 	for (let i = 0; i < slotCount; i++) if (!used.has(i)) free.push(i);
 	let winners = candidates;
 	if (candidates.length > free.length) {
-		const rank = (s: Session) => (s.state === "blocked" ? 0 : s.state === "working" ? 1 : 2);
+		const rank = (s: Session) => (s.state === "blocked" ? 0 : 1);
 		winners = [...candidates].sort((a, b) => rank(a) - rank(b) || byPlacement(a, b)).slice(0, free.length);
 	}
 	const winnerSet = new Set(winners);

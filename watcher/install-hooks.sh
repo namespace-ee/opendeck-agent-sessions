@@ -1,6 +1,6 @@
 #!/bin/bash
 # install-hooks: merges the deck's nudge hooks into ~/.claude/settings.json inside a sandbox.
-# Started by the plugin as:  sbx exec <sandbox> bash -c "$(cat install-hooks.sh)" install-hooks [install|uninstall|status]
+# Started by the plugin as:  sbx exec -i <sandbox> bash -c "$(cat install-hooks.sh)" install-hooks [install|uninstall|status]
 # Idempotent. Our hook entries are recognised by the marker DECK_HOOK in their command;
 # every other setting and hook is left untouched. Running sessions pick the hooks up on their next turn.
 set -eu
