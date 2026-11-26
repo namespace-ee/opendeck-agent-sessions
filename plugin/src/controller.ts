@@ -45,6 +45,7 @@ interface Sandbox {
 	/** We asked it to stop for idleness. */
 	stopping?: boolean;
 	hooksInstalled?: boolean;
+	hooksInstalling?: boolean;
 	sessions: Session[];
 	online: boolean;
 	lastLineAt: number;
@@ -65,6 +66,8 @@ export class Controller {
 	private pressedAt = new Map<string, { at: number; timer: ReturnType<typeof setTimeout>; long: boolean }>();
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private ready = false;
+	private lastLsSummary = "";
+	private inflight: Promise<void> | undefined;
 	private readonly d: Deps;
 
 	constructor(d: Deps) {
@@ -77,8 +80,14 @@ export class Controller {
 		this.windows = p.windows ?? {};
 		this.settings = { ...DEFAULT_SETTINGS, ...(p.settings ?? {}) };
 		this.ready = true;
+		this.d.log(
+			`started: ${this.keys.size} key(s) placed, ${Object.keys(this.slots).length} remembered session(s); ` +
+				`X=${this.settings.timeoutMinutes} min, sbx ls every ${this.settings.lsIntervalSeconds} s, long press ${this.settings.longPressMs} ms`,
+		);
+		this.update(); // draw the keys at once (empty or remembered sessions shown offline) — don't wait for sbx
 		void this.tick();
 		this.timer = setInterval(() => void this.tick(), this.settings.lsIntervalSeconds * 1000);
+		this.timer.unref?.();
 	}
 
 	stop(): void {
@@ -164,7 +173,13 @@ export class Controller {
 
 	// ── sandboxes and watchers ─────────────────────────────────────────
 
-	async tick(): Promise<void> {
+	/** One round: sbx ls, then start/stop watchers. Rounds never overlap: a call during a round waits for it. */
+	tick(): Promise<void> {
+		this.inflight ??= this.round().finally(() => (this.inflight = undefined));
+		return this.inflight;
+	}
+
+	private async round(): Promise<void> {
 		const now = this.d.now();
 		let list: SandboxInfo[] | undefined;
 		try {
@@ -173,6 +188,11 @@ export class Controller {
 			this.d.log(String(err)); // keep the last good list
 		}
 		if (list) {
+			const summary = list.map((s) => `${s.name}=${s.status}`).join(", ") || "none";
+			if (summary !== this.lastLsSummary) {
+				this.d.log(`sandboxes: ${summary}`);
+				this.lastLsSummary = summary;
+			}
 			const seen = new Set(list.map((s) => s.name));
 			for (const info of list) {
 				const sb = this.sandboxes.get(info.name) ?? { info, sessions: [], online: false, lastLineAt: now };
@@ -188,7 +208,7 @@ export class Controller {
 				continue;
 			}
 			const action = decide(sb.info, sb.state, now, { idleMs: this.settings.timeoutMinutes * 60_000, restartBackoffMs: RESTART_BACKOFF_MS });
-			if (action === "start") await this.startWatcher(sb);
+			if (action === "start") this.startWatcher(sb);
 			else if (action === "stop" && sb.watcher) {
 				sb.stopping = true;
 				sb.watcher.stop();
@@ -197,13 +217,21 @@ export class Controller {
 		this.update();
 	}
 
-	private async startWatcher(sb: Sandbox): Promise<void> {
+	private startWatcher(sb: Sandbox): void {
 		const name = sb.info.name;
-		if (!sb.hooksInstalled) {
-			const r = await this.d.installHooks(name);
-			if (!r.ok) this.d.log(`${name}: hook install failed: ${r.error ?? "?"} (watcher still runs; refresh only)`);
-			sb.hooksInstalled = r.ok;
+		// Hooks only speed updates up; the watcher works without them. Install alongside, not before.
+		if (!sb.hooksInstalled && !sb.hooksInstalling) {
+			sb.hooksInstalling = true;
+			void this.d
+				.installHooks(name)
+				.then((r) => {
+					if (!r.ok) this.d.log(`${name}: hook install failed: ${r.error ?? "?"} (watcher still runs; refresh only)`);
+					else this.d.log(`${name}: hooks ${r.changed ? "installed" : "already installed"}`);
+					sb.hooksInstalled = r.ok;
+				})
+				.finally(() => (sb.hooksInstalling = false));
 		}
+		this.d.log(`${name}: starting watcher`);
 		const now = this.d.now();
 		sb.state = { running: true, lastLiveAt: now, idleStoppedAt: null, exitedAt: null };
 		sb.lastLineAt = now;
@@ -219,7 +247,14 @@ export class Controller {
 		const now = this.d.now();
 		sb.lastLineAt = now;
 		const msg = parseWatcherLine(sb.info.name, line);
-		if (!msg || msg.t !== "snap") return;
+		if (!msg) {
+			if (line.trim()) this.d.log(`${sb.info.name}: watcher: ${line.slice(0, 200)}`); // e.g. {"t":"error",...}
+			return;
+		}
+		if (msg.t !== "snap") return;
+		const counts: Record<string, number> = {};
+		for (const s of msg.sessions) counts[s.state] = (counts[s.state] ?? 0) + 1;
+		this.d.log(`${sb.info.name}: ${msg.sessions.length} session(s) ${JSON.stringify(counts)}`);
 		sb.sessions = msg.sessions;
 		sb.online = true;
 		if (sb.state) sb.state = noteSnapshot(sb.state, msg.sessions.some((s) => isLive(s.state)), now);

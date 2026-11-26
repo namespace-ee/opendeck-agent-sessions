@@ -64,8 +64,9 @@ after(async () => {
 });
 
 test("installs the hooks in the sandbox's user settings", async () => {
-	await od.waitFor(() => existsSync(join(home, ".claude/settings.json")), 8000, "hook install");
-	const s = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
+	const read = () => { try { return JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8")); } catch { return {}; } };
+	await od.waitFor(() => !!read().hooks, 8000, "hook install"); // installs alongside the watcher
+	const s = read();
 	assert.equal(Object.keys(s.hooks).length, 8);
 });
 
