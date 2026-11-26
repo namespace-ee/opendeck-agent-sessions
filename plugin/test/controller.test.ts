@@ -116,6 +116,21 @@ test("keep-alive while a session is live; idle stop after X without one", async 
 	r.c.stop();
 });
 
+test("a session that stays working past X without a new snapshot keeps its feed (heartbeats count)", async () => {
+	const r = setup();
+	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30 } });
+	await r.c.tick();
+	r.snap("working"); // then nothing changes for a long tool call: heartbeats only
+	r.advance(90 * MIN);
+	await r.c.tick();
+	assert.deepEqual(r.stopped, [], "not idle-stopped while working");
+	r.snap("done");
+	r.advance(30 * MIN);
+	await r.c.tick();
+	assert.deepEqual(r.stopped, ["a"], "idle stop X after it finished");
+	r.c.stop();
+});
+
 test("after an idle stop: no restart until the sandbox is used again (re-arm)", async () => {
 	const r = setup();
 	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30 } });

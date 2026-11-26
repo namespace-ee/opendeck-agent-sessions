@@ -425,7 +425,7 @@ export class Controller {
 		f.stopping = false;
 		f.feed = f.agent.start(env.host, name, { retainMs: this.settings.timeoutMinutes * 60_000 }, {
 			snapshot: (sessions) => this.onSnapshot(env, f, sessions),
-			heartbeat: () => (f.lastLineAt = this.d.now()),
+			heartbeat: () => this.onHeartbeat(env, f),
 			log: (msg) => this.d.log(`${f.key}: ${msg}`),
 			exit: (code) => this.onFeedExit(f, code),
 		});
@@ -439,10 +439,22 @@ export class Controller {
 		this.d.log(`${f.key}: ${sessions.length} session(s) ${JSON.stringify(counts)}`);
 		f.sessions = sessions;
 		f.online = true;
-		// A live session in any of the environment's feeds keeps all of them (and so the environment) up.
+		this.noteLive(env, sessions, now);
+		this.update();
+	}
+
+	/** Feeds report on change only, so a session that stays working longer than X sends no snapshot:
+	 *  a heartbeat while the latest list has a live session counts as live too. */
+	private onHeartbeat(env: Env, f: FeedState): void {
+		const now = this.d.now();
+		f.lastLineAt = now;
+		this.noteLive(env, f.sessions, now);
+	}
+
+	/** A live session in any of the environment's feeds keeps all of them (and so the environment) up. */
+	private noteLive(env: Env, sessions: AgentSession[], now: number): void {
 		const anyLive = sessions.some((s) => isLive(s.state));
 		for (const g of env.feeds) if (g.state) g.state = noteSnapshot(g.state, anyLive, now);
-		this.update();
 	}
 
 	private onFeedExit(f: FeedState, code: number | null): void {
