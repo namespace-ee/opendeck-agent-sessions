@@ -6,6 +6,7 @@ import { OpenDeckClient, parseLaunchArgs } from "./opendeck.ts";
 import { Controller, type Persisted } from "./controller.ts";
 import { SbxHost } from "./hosts/sbx.ts";
 import { ClaudeAgent } from "./agents/claude.ts";
+import { CodexAgent } from "./agents/codex.ts";
 import { Plasma6Ui } from "./ui/plasma6.ts";
 
 export const ACTION_SUFFIX = ".session";
@@ -22,6 +23,7 @@ const agents = [
 		watcher: readFileSync(join(root, "scripts/deck-watch.sh"), "utf8"),
 		installHooks: readFileSync(join(root, "scripts/install-hooks.sh"), "utf8"),
 	}),
+	new CodexAgent({ clientVersion: (JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")) as { Version?: string }).Version ?? "0" }),
 ];
 const ui = new Plasma6Ui({ konsole: process.env.DECK_KONSOLE ?? "konsole", qdbus: process.env.DECK_QDBUS ?? "qdbus6" });
 

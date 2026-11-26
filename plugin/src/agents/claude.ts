@@ -4,7 +4,7 @@
 import { createInterface } from "node:readline";
 import { parseWatcherLine } from "../core/claude.ts";
 import type { HostAdapter } from "../hosts/host.ts";
-import type { AgentAdapter, Feed, FeedSink, SetupResult } from "./agent.ts";
+import type { AgentAdapter, Feed, FeedOptions, FeedSink, SetupResult } from "./agent.ts";
 
 export interface ClaudeScripts {
 	/** watcher/deck-watch.sh */
@@ -32,7 +32,7 @@ export class ClaudeAgent implements AgentAdapter {
 		}
 	}
 
-	start(host: HostAdapter, env: string, _opts: { retainMs: number }, sink: FeedSink): Feed {
+	start(host: HostAdapter, env: string, _opts: FeedOptions, sink: FeedSink): Feed {
 		const p = host.spawn(env, ["bash", "-c", this.scripts.watcher]);
 		createInterface({ input: p.stdout }).on("line", (line) => {
 			const msg = parseWatcherLine(line);

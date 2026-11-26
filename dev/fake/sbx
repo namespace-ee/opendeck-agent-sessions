@@ -1,6 +1,6 @@
 #!/bin/bash
 # Fake sbx for tests: one sandbox "local" (status from $DECK_FAKE_STATUS, default running);
-# `exec [-i] [-t] [-it] <sandbox> cmd...` runs cmd locally with the fake claude first on PATH.
+# `exec [-i] [-t] [-it] <sandbox> cmd...` runs cmd locally with the fakes (claude, codex) first on PATH.
 here=$(cd "$(dirname "$0")" && pwd)
 echo "sbx $*" | head -c 200 >> "${DECK_FAKE_LOG:-/dev/null}"; echo >> "${DECK_FAKE_LOG:-/dev/null}"
 case "$1" in

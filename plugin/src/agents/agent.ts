@@ -21,6 +21,11 @@ export interface FeedSink {
 	exit(code: number | null): void;
 }
 
+/** How long a feed keeps sessions its agent has already forgotten (Codex unloads finished threads): the deck's X. */
+export interface FeedOptions {
+	retainMs(): number;
+}
+
 export interface Feed {
 	stop(): void;
 }
@@ -31,7 +36,7 @@ export interface AgentAdapter {
 	readonly detectCmd: string;
 	/** One-off, best-effort setup in an environment. The feed works without it. */
 	setup?(host: HostAdapter, env: string): Promise<SetupResult>;
-	start(host: HostAdapter, env: string, opts: { retainMs: number }, sink: FeedSink): Feed;
+	start(host: HostAdapter, env: string, opts: FeedOptions, sink: FeedSink): Feed;
 	/** Command that attaches a terminal to one session, run in the environment. */
 	attachArgv(id: string): string[];
 }

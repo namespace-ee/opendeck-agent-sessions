@@ -12,7 +12,9 @@ const MIN = 60_000;
 
 interface FakeFeed { agent: string; env: string; sink: FeedSink; alive: boolean; silent: boolean; onExit: (c: number | null) => void }
 
-function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean } = {}) {
+function setup(status = "running", opts: { agents?: string[]; present?: string[]; idleStop?: boolean } = {}) {
+	let present = opts.present ?? opts.agents ?? ["claude"];
+	const detections: string[] = [];
 	let now = 1_000_000;
 	let lastUsed = now;
 	let sbStatus = status;
@@ -26,7 +28,12 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 		policy: { idleStop: opts.idleStop ?? true, agentSetup: "auto" },
 		list: async () => [{ name: "a", status: sbStatus, lastUsedAt: lastUsed }],
 		label: (env) => `[${env}]`,
-		run: async () => ({ code: 0, stdout: "", stderr: "" }),
+		// Only command the controller runs itself: agent detection. Answers like the real script would.
+		run: async (env, argv) => {
+			detections.push(env);
+			const script = argv.at(-1) ?? "";
+			return { code: 0, stdout: present.filter((a) => script.includes(`echo ${a}`)).join("\n") + "\n", stderr: "" };
+		},
 		spawn: () => { throw new Error("agents in these tests don't spawn"); },
 		interactiveArgv: (env, argv) => ["host-exec", env, ...argv],
 	};
@@ -67,8 +74,9 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 	const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
 	const snap = (state: string, w: FakeFeed = watchers.at(-1)!, id = "s1") => w.sink.snapshot([session(id, state)]);
 	return {
-		c, started, stopped, watchers, snap, opened,
+		c, started, stopped, watchers, snap, opened, detections,
 		persisted: () => persisted,
+		setPresent: (a: string[]) => { present = a; },
 		// Like a real feed, live ones send a heartbeat every 3 min of (fake) time unless made silent.
 		advance: (ms: number) => {
 			const end = now + ms;
@@ -237,6 +245,39 @@ test("one feed dying turns only its own sessions offline", async () => {
 	const slots = r.persisted().slots!;
 	assert.equal(slots["c1-uuid"].state, "working");
 	assert.equal(slots["x1-uuid"].state, "offline");
+	r.c.stop();
+});
+
+test("only agents installed in the environment get a feed; none installed, no feed", async () => {
+	const r = setup("running", { agents: ["claude", "codex"], present: ["codex"] });
+	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	await r.c.tick();
+	await r.c.tick();
+	assert.deepEqual(r.watchers.map((w) => w.agent), ["codex"]);
+	assert.equal(r.detections.length, 1, "detected once while it keeps running");
+	r.c.stop();
+
+	const n = setup("running", { present: [] });
+	n.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	await n.c.tick();
+	assert.deepEqual(n.started, [], "no agent: nothing to exec");
+	n.c.stop();
+});
+
+test("detection runs again after the environment restarts", async () => {
+	const r = setup("running", { agents: ["claude", "codex"], present: ["claude"] });
+	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	await r.c.tick();
+	assert.deepEqual(r.watchers.map((w) => w.agent), ["claude"]);
+	r.setStatus("stopped");
+	r.watchers[0].onExit(1); // the sandbox stopped under it
+	await r.c.tick();
+	r.setPresent(["claude", "codex"]); // codex installed meanwhile
+	r.setStatus("running");
+	r.advance(10_000);
+	await r.c.tick();
+	assert.equal(r.detections.length, 2);
+	assert.deepEqual(r.watchers.slice(1).map((w) => w.agent).sort(), ["claude", "codex"]);
 	r.c.stop();
 });
 

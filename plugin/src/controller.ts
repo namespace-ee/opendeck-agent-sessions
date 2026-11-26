@@ -54,7 +54,7 @@ export interface Deps {
 	persist(p: Persisted): void;
 	log(msg: string): void;
 	hosts: HostAdapter[];
-	/** Every agent gets a feed in every running environment. */
+	/** Each environment gets a feed for every one of these it has installed. */
 	agents: AgentAdapter[];
 	ui: UiAdapter;
 }
@@ -77,6 +77,9 @@ interface FeedState {
 interface Env {
 	host: HostAdapter;
 	info: EnvInfo;
+	/** Agents found installed; undefined until detected (again: after each restart of the environment). */
+	detected?: string[];
+	/** Feeds of the detected agents (kept for one that went missing while its feed still runs). */
 	feeds: FeedState[];
 }
 
@@ -344,6 +347,7 @@ export class Controller {
 	private async round(): Promise<void> {
 		await this.d.ui.refresh().catch((err) => this.d.log(`window refresh failed: ${String(err)}`));
 		await Promise.all(this.d.hosts.map((h) => this.listHost(h)));
+		await Promise.all([...this.envs.values()].filter((e) => e.info.status === "running" && !e.detected).map((e) => this.detect(e)));
 		const now = this.d.now();
 		for (const env of this.envs.values()) {
 			for (const f of env.feeds) {
@@ -375,7 +379,6 @@ export class Controller {
 			this.d.log(String(err)); // keep the last good list
 			return;
 		}
-		const now = this.d.now();
 		const summary = list.map((s) => `${s.name}=${s.status}`).join(", ") || "none";
 		if (summary !== this.lastLsSummary.get(host.id)) {
 			this.d.log(`${host.id}: ${summary}`);
@@ -385,23 +388,44 @@ export class Controller {
 		for (const info of list) {
 			const k = `${host.id}/${info.name}`;
 			seen.add(k);
-			const env = this.envs.get(k) ?? {
-				host,
-				info,
-				feeds: this.d.agents.map((agent) => ({
-					key: feedKey({ host: host.id, env: info.name, agent: agent.id }),
-					agent,
-					sessions: [],
-					online: false,
-					lastLineAt: now,
-				})),
-			};
+			const env: Env = this.envs.get(k) ?? { host, info, feeds: [] };
+			// Started again: what is installed may have changed.
+			if (env.info.status !== "running" && info.status === "running") env.detected = undefined;
 			env.info = info;
 			this.envs.set(k, env);
 		}
 		for (const [k, env] of this.envs) {
 			if (env.host === host && !seen.has(k) && env.feeds.every((f) => !f.feed)) this.envs.delete(k);
 		}
+	}
+
+	/** Which agents are installed: one short command per environment, combining every agent's own test.
+	 *  On failure the environment stays undetected and the next round tries again. */
+	private async detect(env: Env): Promise<void> {
+		const name = env.info.name;
+		const script = this.d.agents.map((a) => `if ${a.detectCmd} >/dev/null 2>&1; then echo ${a.id}; fi`).join("\n");
+		const r = await env.host.run(name, ["sh", "-c", script], 20);
+		if (r.code !== 0) {
+			this.d.log(`${env.host.id}/${name}: agent detection failed (${r.code}): ${r.stderr.trim().slice(0, 200)}`);
+			return;
+		}
+		const found = new Set(r.stdout.split("\n").map((s) => s.trim()));
+		env.detected = this.d.agents.filter((a) => found.has(a.id)).map((a) => a.id);
+		this.d.log(`${env.host.id}/${name}: agents ${env.detected.join(", ") || "none"}`);
+		const now = this.d.now();
+		const byAgent = new Map(env.feeds.map((f) => [f.agent.id, f]));
+		env.feeds = this.d.agents
+			.filter((a) => found.has(a.id) || byAgent.get(a.id)?.feed)
+			.map(
+				(agent) =>
+					byAgent.get(agent.id) ?? {
+						key: feedKey({ host: env.host.id, env: name, agent: agent.id }),
+						agent,
+						sessions: [],
+						online: false,
+						lastLineAt: now,
+					},
+			);
 	}
 
 	private startFeed(env: Env, f: FeedState): void {
@@ -423,7 +447,7 @@ export class Controller {
 		f.state = { running: true, lastLiveAt: now, idleStoppedAt: null, exitedAt: null };
 		f.lastLineAt = now;
 		f.stopping = false;
-		f.feed = f.agent.start(env.host, name, { retainMs: this.settings.timeoutMinutes * 60_000 }, {
+		f.feed = f.agent.start(env.host, name, { retainMs: () => this.settings.timeoutMinutes * 60_000 }, {
 			snapshot: (sessions) => this.onSnapshot(env, f, sessions),
 			heartbeat: () => this.onHeartbeat(env, f),
 			log: (msg) => this.d.log(`${f.key}: ${msg}`),
