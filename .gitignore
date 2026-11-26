@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.log
+.claude/worktrees/
+.claude/settings.local.json
