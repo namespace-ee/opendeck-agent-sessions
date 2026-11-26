@@ -1,0 +1,27 @@
+Feedback round 2 for the spec "opendeck-plasma-sbx-claude" (from building and running v0.1, 2026-11-26).
+Facts found while building; none changes the design. Suggested placement in brackets.
+
+1. Watcher must end with the plugin [Solution → Watcher]
+   A killed or reloaded plugin left its `sbx exec` watcher running; with real sbx that keeps the sandbox
+   awake forever and they accumulate per OpenDeck restart. Fix in place: the watcher exits when its stdin
+   (the plugin's pipe through `sbx exec -i`) reaches EOF. This is the reason for `-i`; worth saying so.
+
+2. Hook FIFO path [Solution → Hooks]
+   Hooks run in sessions started by the Claude daemon, whose environment differs from the exec's
+   (e.g. XDG_RUNTIME_DIR), so the FIFO is a fixed path: `/tmp/deck-watch-<uid>.fifo`.
+
+3. Hooks installed inline [Solution → Install]
+   The hook is one shell line in settings.json (marker `DECK_HOOK`), no file in the sandbox. Install is
+   idempotent, keeps other hooks, writes `settings.json.deck-backup`, and has uninstall/status.
+
+4. OpenDeck facts [Verified]
+   - No virtual-device setting, but `opendeck --process-message '{"event":"registerDevice",…}'` creates
+     one (any rows/columns); keyDown/keyUp the same way give real short and long presses. Forgotten on
+     every OpenDeck restart; placed actions persist in the profile.
+   - `opendeck --process-message` when OpenDeck is NOT running starts OpenDeck instead of sending.
+   - A plugin symlinked into the plugins folder runs but its icons don't load; install by copying.
+   - Plugins: `.js` CodePath runs with the system node (>= 20); `opendeck --reload-plugin <uuid>` reloads.
+
+5. Defaults the spec leaves open (awaiting the user's confirmation)
+   Plugin ID `dev.opendeck-plasma-sbx-claude`; long press fires at 600 ms while held; X and other
+   values have no settings screen yet (edited in OpenDeck's settings file for the plugin).
