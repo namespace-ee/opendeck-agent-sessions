@@ -1,0 +1,136 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { assign, orderSlots, type SlotMap } from "../src/core/slots.ts";
+import type { Session, SessionState } from "../src/core/types.ts";
+
+const MIN = 60_000;
+const X = 30 * MIN;
+let seq = 0;
+const s = (sandbox: string, startedAt: number, state: SessionState = "working"): Session => {
+	const sessionId = `${sandbox}-${startedAt}-${++seq}`;
+	return { sandbox, id: sessionId.slice(0, 8), sessionId, name: sessionId, startedAt, state };
+};
+const run = (prev: SlotMap, sessions: Session[], now = 0, slotCount = 4, online = new Set(sessions.map((x) => x.sandbox))) =>
+	assign({ prev, sessions, online, slotCount, now, timeoutMs: X });
+const slotOf = (m: SlotMap, x: Session) => m[x.sessionId]?.slot;
+
+test("orderSlots reads row by row", () => {
+	const keys = [
+		{ context: "c", row: 1, column: 0 },
+		{ context: "b", row: 0, column: 2 },
+		{ context: "a", row: 0, column: 0 },
+	];
+	assert.deepEqual(orderSlots(keys).map((k) => k.context), ["a", "b", "c"]);
+});
+
+test("new sessions sort by sandbox name, then startedAt", () => {
+	const b1 = s("b", 1), a2 = s("a", 2), a1 = s("a", 1);
+	const { slots } = run({}, [b1, a2, a1]);
+	assert.deepEqual([slotOf(slots, a1), slotOf(slots, a2), slotOf(slots, b1)], [0, 1, 2]);
+});
+
+test("slots are sticky: a later session of an earlier sandbox lands after, nothing moves", () => {
+	const b1 = s("b", 1);
+	const r1 = run({}, [b1]);
+	const a9 = s("a", 9);
+	const r2 = run(r1.slots, [b1, a9], 1);
+	assert.equal(slotOf(r2.slots, b1), 0);
+	assert.equal(slotOf(r2.slots, a9), 1);
+});
+
+test("claude rm (gone from list, sandbox online) frees the key at once", () => {
+	const a1 = s("a", 1), a2 = s("a", 2);
+	const r1 = run({}, [a1, a2]);
+	const r2 = run(r1.slots, [a2], 1);
+	assert.equal(r2.slots[a1.sessionId], undefined);
+	assert.equal(slotOf(r2.slots, a2), 1);
+});
+
+test("done session keeps its key until X, then releases and does not come back", () => {
+	const a1 = s("a", 1, "working");
+	const r1 = run({}, [a1], 0);
+	const done = { ...a1, state: "done" as const };
+	const r2 = run(r1.slots, [done], 10 * MIN);
+	assert.equal(slotOf(r2.slots, a1), 0);
+	assert.equal(r2.slots[a1.sessionId].inactiveSince, 10 * MIN);
+	const r3 = run(r2.slots, [done], 10 * MIN + X - 1);
+	assert.equal(slotOf(r3.slots, a1), 0, "still within X");
+	const r4 = run(r3.slots, [done], 10 * MIN + X);
+	assert.equal(slotOf(r4.slots, a1), null, "released at X");
+	const r5 = run(r4.slots, [done], 10 * MIN + X + 1);
+	assert.equal(slotOf(r5.slots, a1), null, "stays released, not re-added as new");
+});
+
+test("released session that becomes live again gets a key", () => {
+	const a1 = s("a", 1, "done");
+	const r1 = run({}, [a1], 0);
+	const r2 = run(r1.slots, [a1], X);
+	assert.equal(slotOf(r2.slots, a1), null);
+	const r3 = run(r2.slots, [{ ...a1, state: "blocked" }], X + 1);
+	assert.equal(slotOf(r3.slots, a1), 0);
+});
+
+test("working and blocked never time out", () => {
+	const a1 = s("a", 1, "blocked");
+	const r1 = run({}, [a1], 0);
+	const r2 = run(r1.slots, [a1], 10 * X);
+	assert.equal(slotOf(r2.slots, a1), 0);
+});
+
+test("offline sandbox: keys stay, show offline, time out after X", () => {
+	const a1 = s("a", 1, "working"), b1 = s("b", 1, "working");
+	const r1 = run({}, [a1, b1], 0);
+	const r2 = run(r1.slots, [b1], 5, 4, new Set(["b"])); // a's watcher gone
+	assert.equal(r2.slots[a1.sessionId].state, "offline");
+	assert.equal(slotOf(r2.slots, a1), 0);
+	const r3 = run(r2.slots, [b1], 5 + X, 4, new Set(["b"]));
+	assert.equal(r3.slots[a1.sessionId], undefined, "released while offline: dropped");
+	assert.equal(slotOf(r3.slots, b1), 1);
+});
+
+test("sandbox back online restores state on the same key", () => {
+	const a1 = s("a", 1, "working");
+	const r1 = run({}, [a1], 0);
+	const r2 = run(r1.slots, [], 5, 4, new Set());
+	const r3 = run(r2.slots, [a1], 10);
+	assert.equal(slotOf(r3.slots, a1), 0);
+	assert.equal(r3.slots[a1.sessionId].state, "working");
+	assert.equal(r3.slots[a1.sessionId].inactiveSince, null);
+});
+
+test("overflow: blocked beats working beats done; winners placed in sort order; live losers wait", () => {
+	const d = s("a", 1, "done"), w = s("a", 2, "working"), b = s("b", 1, "blocked");
+	const r = run({}, [d, w, b], 0, 2);
+	assert.equal(slotOf(r.slots, d), null);
+	assert.equal(slotOf(r.slots, w), 0);
+	assert.equal(slotOf(r.slots, b), 1);
+	assert.deepEqual(r.waiting, []);
+	const w2 = s("c", 1, "working");
+	const r2 = run(r.slots, [d, w, b, w2], 1, 2);
+	assert.deepEqual(r2.waiting.map((x) => x.sessionId), [w2.sessionId]);
+	assert.equal(slotOf(r2.slots, w2), null);
+});
+
+test("waiting session takes the next freed key", () => {
+	const a = s("a", 1, "working"), b = s("b", 1, "working");
+	const r1 = run({}, [a, b], 0, 1);
+	assert.equal(slotOf(r1.slots, a), 0);
+	const r2 = run(r1.slots, [b], 1, 1, new Set(["a", "b"])); // a removed (claude rm), its sandbox still online
+	assert.equal(slotOf(r2.slots, b), 0);
+});
+
+test("a key removed from the deck releases its session", () => {
+	const a1 = s("a", 1), a2 = s("a", 2);
+	const r1 = run({}, [a1, a2], 0, 2);
+	const r2 = run(r1.slots, [a1, a2], 1, 1);
+	assert.equal(slotOf(r2.slots, a1), 0);
+	assert.equal(slotOf(r2.slots, a2), null);
+	assert.equal(r2.waiting.length, 1);
+});
+
+test("slot map survives a JSON round trip (persistence)", () => {
+	const a1 = s("a", 1, "done");
+	const r1 = run({}, [a1], 0);
+	const again = run(JSON.parse(JSON.stringify(r1.slots)), [a1], 1);
+	assert.deepEqual(again.slots, run(r1.slots, [a1], 1).slots);
+});
