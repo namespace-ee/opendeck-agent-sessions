@@ -24,7 +24,10 @@ exec 3<>"$FIFO" # held open read-write: hook writers never block while we live
 main=$$
 exec 4<&0 # a background job's stdin is /dev/null in a non-interactive shell; keep the real one on fd 4
 { cat <&4 >/dev/null; kill -TERM "$main" 2>/dev/null; } &
-trap 'exit 0' TERM
+helper=$!
+exec 4<&- # only the helper needs it
+trap 'exit 0' TERM INT HUP
+trap 'kill "$helper" 2>/dev/null' EXIT # never leave the helper behind
 
 prev=""
 emit() {
