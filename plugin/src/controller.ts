@@ -54,9 +54,14 @@ export interface Deps {
 	installHooks(sandbox: string): Promise<{ ok: boolean; changed?: boolean; error?: string }>;
 	startWatcher(sandbox: string, onLine: (l: string) => void, onExit: (code: number | null) => void): { stop(): void };
 	isWindow(pid: number | undefined): boolean;
-	openAttach(sandbox: string, id: string): number | undefined;
+	openAttach(sandbox: string, id: string, title: string): number | undefined;
 	closeWindow(pid: number): void;
 	focusWindow(pid: number): Promise<void>;
+	/** Window title kept in sync with the session (spec addition, user decision). */
+	setWindowTitle(pid: number, title: string): Promise<void>;
+	/** Taskbar attention while the session is blocked, without changing focus (spec addition, user decision). */
+	setAttention(pid: number, on: boolean): Promise<void>;
+	windowTitle(sandbox: string, name: string, state: string): string;
 }
 
 interface Sandbox {
@@ -81,6 +86,8 @@ export class Controller {
 	private keys = new Map<string, KeyPos>();
 	private slots: SlotMap = {};
 	private windows: Record<string, number> = {};
+	/** What we last told each open window (in memory; after a restart the first update re-sends). */
+	private windowShown = new Map<string, { title: string; attention: boolean }>();
 	private settings: Settings = { ...DEFAULT_SETTINGS };
 	private sandboxes = new Map<string, Sandbox>();
 	private drawn = new Map<string, string>();
@@ -209,14 +216,41 @@ export class Controller {
 		if (e.state === "offline") return this.d.showAlert(context);
 		const pid = this.windows[sid];
 		if (this.d.isWindow(pid)) this.d.closeWindow(pid);
+		this.windowShown.delete(sid);
 		this.open(sid, e.sandbox, e.id);
 	}
 
 	private open(sid: string, sandbox: string, id: string): void {
-		const pid = this.d.openAttach(sandbox, id);
-		if (pid) this.windows[sid] = pid;
-		else delete this.windows[sid];
+		const e = this.slots[sid];
+		const title = this.d.windowTitle(sandbox, e?.name ?? id, e?.state ?? "");
+		const pid = this.d.openAttach(sandbox, id, title);
+		if (pid) {
+			this.windows[sid] = pid;
+			// Title is set at launch; a window opened on a blocked session needs no attention: you just opened it.
+			this.windowShown.set(sid, { title, attention: e?.state === "blocked" });
+		} else delete this.windows[sid];
 		this.save();
+	}
+
+	/** Brings open windows' titles and attention in line with their sessions. */
+	private syncWindows(): void {
+		for (const [sid, pid] of Object.entries(this.windows)) {
+			const e = this.slots[sid];
+			if (!e || !this.d.isWindow(pid)) {
+				this.windowShown.delete(sid);
+				continue;
+			}
+			const title = this.d.windowTitle(e.sandbox, e.name, e.state);
+			const attention = e.state === "blocked";
+			const shown = this.windowShown.get(sid);
+			if (shown?.title !== title) {
+				this.d.setWindowTitle(pid, title).catch((err) => this.d.log(`window title failed: ${String(err)}`));
+			}
+			if (shown ? shown.attention !== attention : attention) {
+				this.d.setAttention(pid, attention).catch((err) => this.d.log(`window attention failed: ${String(err)}`));
+			}
+			this.windowShown.set(sid, { title, attention });
+		}
 	}
 
 	// ── sandboxes and watchers ─────────────────────────────────────────
@@ -343,6 +377,7 @@ export class Controller {
 				this.d.setImage(k.context, img);
 			}
 		});
+		this.syncWindows();
 		if (changed) this.save();
 	}
 

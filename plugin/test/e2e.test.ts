@@ -89,7 +89,7 @@ test("short press opens one attach window for that session", async () => {
 	od.keyUp("k01");
 	await od.waitFor(() => logLines().some((l) => l.startsWith("konsole ")), 5000, "konsole launch");
 	const launch = logLines().find((l) => l.startsWith("konsole "))!;
-	assert.match(launch, /^konsole \d+ --separate -e \S+\/sbx exec -it local claude attach bbbb2222$/);
+	assert.match(launch, /^konsole \d+ --separate -p tabtitle=local • task bbbb2222 • blocked -e \S+\/sbx exec -it local claude attach bbbb2222$/);
 });
 
 test("second short press focuses that window through a one-shot KWin script", async () => {
@@ -121,6 +121,27 @@ test("slot map and windows are persisted in global settings", async () => {
 	assert.equal(slots["aaaa1111-uuid"].slot, 0);
 	assert.equal(slots["bbbb2222-uuid"].slot, 1);
 	assert.equal(slots["cccc3333-uuid"].slot, 2);
+});
+
+test("open window follows its session: title on every change, taskbar attention only while blocked", async () => {
+	const pid = Number(/^konsole (\d+)/.exec(logLines().filter((l) => l.startsWith("konsole ")).at(-1)!)![1]);
+	const titleCalls = () => logLines().filter((l) => l.startsWith(`qdbus6 org.kde.konsole-${pid} /Sessions/1`));
+	const kwinScript = () => readFileSync(`${log}.kwin.js`, "utf8");
+
+	setAgents([row("aaaa1111", 1000, "done"), row("bbbb2222", 2000, "working"), row("cccc3333", 500, "working")]);
+	await od.waitFor(() => titleCalls().some((l) => l.endsWith("setTitle 1 local • task bbbb2222 • working")), 4000, "title -> working");
+	assert.ok(titleCalls().some((l) => l.endsWith("setTabTitleFormat 0 local • task bbbb2222 • working")), "format set too");
+	await od.waitFor(() => /demandsAttention = false/.test(kwinScript()), 4000, "attention off");
+	assert.match(kwinScript(), new RegExp(`w\\.pid === ${pid}\\b`));
+
+	setAgents([row("aaaa1111", 1000, "done"), row("bbbb2222", 2000, "blocked"), row("cccc3333", 500, "working")]);
+	await od.waitFor(() => titleCalls().some((l) => l.endsWith("setTitle 1 local • task bbbb2222 • blocked")), 4000, "title -> blocked");
+	await od.waitFor(() => /demandsAttention = true/.test(kwinScript()), 4000, "attention on");
+	const n = titleCalls().length;
+	setAgents([row("aaaa1111", 1000, "done"), row("bbbb2222", 2000, "blocked"), row("cccc3333", 500, "done")]);
+	await od.waitFor(() => od.label("k02") === "done", 3000, "other session changed");
+	await new Promise((r) => setTimeout(r, 500));
+	assert.equal(titleCalls().length, n, "no title calls when this window's session didn't change");
 });
 
 test("claude rm frees the key at once", async () => {

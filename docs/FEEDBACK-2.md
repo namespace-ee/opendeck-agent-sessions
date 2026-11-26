@@ -33,6 +33,14 @@ Facts found while building; none changes the design. Suggested placement in brac
    becomes working/blocked again. A session seen live keeps its key for X after it finishes. Keys freed by
    the timeout stay free across plugin restarts.
 
-7. Defaults the spec leaves open (awaiting the user's confirmation)
+7. Window title and taskbar attention [Key press and windows] — decided by the user, verified on Plasma 6.7.5
+   - Title "<sandbox> • <session name> • <state>" (Konsole appends " — Konsole"): set at launch with
+     `konsole --separate -p tabtitle=…`, then on every state/name change through the window's own D-Bus
+     name `org.kde.konsole-<pid>` /Sessions/1: setTabTitleFormat(0, t) + setTitle(1, t). Instant and stable.
+     "%" is dropped from names (Konsole title format placeholders).
+   - While the session is blocked, the window's taskbar entry asks for attention without taking focus:
+     one-shot KWin script `w.demandsAttention = true`, cleared (false) when it is no longer blocked.
+
+8. Defaults the spec leaves open (awaiting the user's confirmation)
    Plugin ID `dev.opendeck-plasma-sbx-claude`; long press fires at 600 ms while held; X and other
    values have no settings screen yet (edited in OpenDeck's settings file for the plugin).

@@ -24,8 +24,17 @@ export function isKonsole(pid: number | undefined): boolean {
 	}
 }
 
-export function openAttach(cfg: DesktopConfig, sandbox: string, id: string): number | undefined {
-	const p = spawn(cfg.konsole, ["--separate", "-e", cfg.sbx, "exec", "-it", sandbox, "claude", "attach", id], { detached: true, stdio: "ignore" });
+/** Window title: "<sandbox> • <session name> • <state>" (Konsole appends " — Konsole"). "%" is dropped:
+ *  Konsole reads the title as a format with %-placeholders. */
+export function windowTitle(sandbox: string, name: string, state: string): string {
+	return [sandbox, name, state].map((s) => s.replaceAll("%", "")).join(" • ");
+}
+
+export function openAttach(cfg: DesktopConfig, sandbox: string, id: string, title: string): number | undefined {
+	const p = spawn(cfg.konsole, ["--separate", "-p", `tabtitle=${title}`, "-e", cfg.sbx, "exec", "-it", sandbox, "claude", "attach", id], {
+		detached: true,
+		stdio: "ignore",
+	});
 	p.on("error", () => {});
 	p.unref();
 	return p.pid;
@@ -41,12 +50,20 @@ function qdbus(cfg: DesktopConfig, args: string[]): Promise<string> {
 	);
 }
 
+/** Sets the title of a `konsole --separate` window through its own D-Bus name (org.kde.konsole-<pid>):
+ *  the tab title format (so Konsole keeps it) and the displayed title (so it shows at once). */
+export async function setWindowTitle(cfg: DesktopConfig, pid: number, title: string): Promise<void> {
+	const svc = `org.kde.konsole-${Number(pid)}`;
+	await qdbus(cfg, [svc, "/Sessions/1", "org.kde.konsole.Session.setTabTitleFormat", "0", title]);
+	await qdbus(cfg, [svc, "/Sessions/1", "org.kde.konsole.Session.setTitle", "1", title]);
+}
+
 let seq = 0;
-/** Raises and focuses the KWin window owned by pid, with a one-shot KWin script. */
-export async function focusWindow(cfg: DesktopConfig, pid: number): Promise<void> {
-	const name = `deck-focus-${process.pid}-${++seq}`;
+/** Runs a one-shot KWin script (load, run, unload) on the window owned by pid; `body` sees it as `w`. */
+async function kwinOnWindow(cfg: DesktopConfig, pid: number, kind: string, body: string): Promise<void> {
+	const name = `deck-${kind}-${process.pid}-${++seq}`;
 	const file = join(tmpdir(), `${name}.js`);
-	writeFileSync(file, `const w = workspace.windowList().filter(w => w.pid === ${Number(pid)});\nif (w.length) workspace.activeWindow = w[0];\n`);
+	writeFileSync(file, `const ws = workspace.windowList().filter(w => w.pid === ${Number(pid)});\nif (ws.length) { const w = ws[0]; ${body} }\n`);
 	try {
 		const id = await qdbus(cfg, ["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", file, name]);
 		if (!/^\d+$/.test(id) || id === "-1") throw new Error(`loadScript returned ${id}`);
@@ -60,4 +77,14 @@ export async function focusWindow(cfg: DesktopConfig, pid: number): Promise<void
 			/* gone */
 		}
 	}
+}
+
+/** Raises and focuses the window owned by pid. */
+export function focusWindow(cfg: DesktopConfig, pid: number): Promise<void> {
+	return kwinOnWindow(cfg, pid, "focus", "workspace.activeWindow = w;");
+}
+
+/** Marks (or unmarks) the window as wanting attention: its taskbar entry is highlighted, focus is unchanged. */
+export function setAttention(cfg: DesktopConfig, pid: number, on: boolean): Promise<void> {
+	return kwinOnWindow(cfg, pid, "attention", `w.demandsAttention = ${on ? "true" : "false"};`);
 }

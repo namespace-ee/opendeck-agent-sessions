@@ -30,6 +30,9 @@ function setup(status = "running") {
 		openAttach: () => undefined,
 		closeWindow: () => {},
 		focusWindow: async () => {},
+		setWindowTitle: async () => {},
+		setAttention: async () => {},
+		windowTitle: (a, b, c) => `${a} • ${b} • ${c}`,
 	};
 	const c = new Controller(deps);
 	const snap = (state: string) =>

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { OpenDeckClient, parseLaunchArgs } from "./opendeck.ts";
 import { Controller, type Persisted } from "./controller.ts";
 import { installHooks, sbxLs, startWatcher, type SbxConfig } from "./adapters/sbx.ts";
-import { closeWindow, focusWindow, isKonsole, openAttach, type DesktopConfig } from "./adapters/desktop.ts";
+import { closeWindow, focusWindow, isKonsole, openAttach, setAttention, setWindowTitle, windowTitle, type DesktopConfig } from "./adapters/desktop.ts";
 
 export const ACTION_SUFFIX = ".session";
 
@@ -48,9 +48,12 @@ const controller = new Controller({
 	installHooks: (sb) => installHooks(sbxCfg, sb),
 	startWatcher: (sb, onLine, onExit) => startWatcher(sbxCfg, sb, onLine, onExit),
 	isWindow: (pid) => isKonsole(pid),
-	openAttach: (sb, id) => openAttach(deskCfg, sb, id),
+	openAttach: (sb, id, title) => openAttach(deskCfg, sb, id, title),
 	closeWindow: (pid) => closeWindow(pid),
 	focusWindow: (pid) => focusWindow(deskCfg, pid),
+	setWindowTitle: (pid, title) => setWindowTitle(deskCfg, pid, title),
+	setAttention: (pid, on) => setAttention(deskCfg, pid, on),
+	windowTitle,
 });
 
 let loaded = false;
