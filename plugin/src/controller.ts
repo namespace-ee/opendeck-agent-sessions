@@ -142,6 +142,13 @@ export class Controller {
 		this.keys.set(context, { context, row, column });
 		this.drawn.delete(context);
 		this.update();
+		// A key dragged onto the deck kept the action icon although its image had been sent: OpenDeck can
+		// still be setting the new key up when the first setImage arrives. Send it once more shortly after.
+		setTimeout(() => {
+			if (!this.keys.has(context)) return;
+			this.drawn.delete(context);
+			this.update();
+		}, 500).unref?.();
 	}
 
 	keyDisappeared(context: string): void {

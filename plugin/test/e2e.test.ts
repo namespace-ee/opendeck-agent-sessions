@@ -129,6 +129,14 @@ test("claude rm frees the key at once", async () => {
 	assert.equal(od.label("k01"), "blocked");
 });
 
+test("a newly placed key gets its image twice (again ~0.5 s later, for OpenDeck's setup race)", async () => {
+	const sets = () => od.sent.filter((m) => m.event === "setImage" && m.context === "knew").length;
+	od.send({ event: "willAppear", action: od.actionUUID, context: "knew", device: "vd", payload: { settings: {}, coordinates: { row: 3, column: 0 }, controller: "Keypad", state: 0 } });
+	await od.waitFor(() => sets() >= 1, 2000, "first image");
+	await od.waitFor(() => sets() >= 2, 2000, "repeat image");
+	od.send({ event: "willDisappear", action: od.actionUUID, context: "knew", device: "vd", payload: { settings: {}, coordinates: { row: 3, column: 0 } } });
+});
+
 test("settings panel: shows current settings, saves a change, rejects out-of-range values", async () => {
 	const toPI = () => od.sent.filter((m) => m.event === "sendToPropertyInspector");
 	od.send({ event: "propertyInspectorDidAppear", action: od.actionUUID, context: "k00", device: "vd" });
