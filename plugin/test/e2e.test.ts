@@ -10,7 +10,7 @@ import { FakeOpenDeck } from "./harness.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fake = resolve(here, "../../dev/fake");
-const UUID = "dev.opendeck-plasma-sbx-claude.sdPlugin";
+const UUID = "dev.opendeck-agent-sessions.sdPlugin";
 const pluginDir = resolve(here, "../dist", UUID);
 
 const tmp = mkdtempSync(join(tmpdir(), "deck-e2e-"));

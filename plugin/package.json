@@ -1,5 +1,5 @@
 {
-  "name": "opendeck-plasma-sbx-claude",
+  "name": "opendeck-agent-sessions",
   "version": "0.1.0",
   "private": true,
   "type": "module",

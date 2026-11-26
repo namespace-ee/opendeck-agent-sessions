@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const PLUGIN_ID = process.env.DECK_PLUGIN_ID ?? "dev.opendeck-plasma-sbx-claude";
+export const PLUGIN_ID = process.env.DECK_PLUGIN_ID ?? "dev.opendeck-agent-sessions";
 const out = join(here, "dist", `${PLUGIN_ID}.sdPlugin`);
 
 rmSync(out, { recursive: true, force: true });

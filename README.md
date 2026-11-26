@@ -1,8 +1,9 @@
-# opendeck-plasma-sbx-claude
+# opendeck-agent-sessions
 
-An OpenDeck plugin for KDE Plasma (Wayland): a block of keys shows the Claude Code background sessions
-of every running Docker sandbox (`sbx`), one session per key, coloured by state. A short press focuses
-the session's Konsole window or opens one attached to it; a long press replaces that window.
+An OpenDeck plugin for KDE Plasma (Wayland): a block of keys shows the coding-agent sessions (today:
+Claude Code background sessions) of every running Docker sandbox (`sbx`), one session per key, coloured
+by state. A short press focuses the session's Konsole window or opens one attached to it; a long press
+replaces that window.
 
 Spec: the Claude Doc "opendeck-plasma-sbx-claude". Research and measurements behind it: `docs/`.
 
@@ -24,7 +25,7 @@ Spec: the Claude Doc "opendeck-plasma-sbx-claude". Research and measurements beh
 cd plugin
 npm ci
 npm test          # builds dist/, then 44 tests: unit + end-to-end against a fake OpenDeck
-npm run build     # dist/dev.opendeck-plasma-sbx-claude.sdPlugin
+npm run build     # dist/dev.opendeck-agent-sessions.sdPlugin
 watcher/test/install-hooks.test.sh   # hook installer
 watcher/test/e2e-local.sh            # watcher + hooks against one real local session
 watcher/test/heartbeat.test.sh       # busy sandbox still sends heartbeats

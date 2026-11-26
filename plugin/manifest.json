@@ -1,10 +1,10 @@
 {
-	"Name": "Claude sessions (sbx)",
-	"Author": "opendeck-plasma-sbx-claude",
+	"Name": "Agent sessions",
+	"Author": "opendeck-agent-sessions",
 	"Version": "0.1.0",
-	"Description": "Shows the Claude Code background sessions of your Docker sandboxes, one per key.",
+	"Description": "Shows the coding-agent sessions of your Docker sandboxes, one per key.",
 	"Icon": "icons/plugin",
-	"Category": "Claude",
+	"Category": "Agents",
 	"CategoryIcon": "icons/plugin",
 	"CodePath": "bin/plugin.mjs",
 	"OS": [{ "Platform": "linux", "MinimumVersion": "0" }],
@@ -13,7 +13,7 @@
 	"Actions": [
 		{
 			"UUID": "__PLUGIN_ID__.session",
-			"Name": "Claude session",
+			"Name": "Agent session",
 			"Tooltip": "One key of the session block. Place several; they fill row by row.",
 			"Icon": "icons/action",
 			"Controllers": ["Keypad"],
