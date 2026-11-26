@@ -1,0 +1,3 @@
+[{"call":"thread/start","params":{"cwd":"$WS_PARENT/ws","approvalPolicy":"untrusted","sandbox":"read-only"},"as":"t"},
+ {"call":"turn/start","params":{"threadId":"$t.thread.id","input":[{"type":"text","text":"Do not use any tools. Write an essay of about 1200 words on the history of tram networks in European cities."}]}},
+ {"wait":3000},{"exit":true}]

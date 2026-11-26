@@ -1,9 +1,9 @@
 # opendeck-agent-sessions
 
-An OpenDeck plugin for KDE Plasma (Wayland): a block of keys shows the coding-agent sessions (today:
-Claude Code background sessions) of every running Docker sandbox (`sbx`), one session per key, coloured
-by state. A short press focuses the session's Konsole window or opens one attached to it; a long press
-replaces that window.
+An OpenDeck plugin for KDE Plasma (Wayland): a block of keys shows the coding-agent sessions (Claude Code
+background sessions, Codex sessions) of every running Docker sandbox (`sbx`), one session per key,
+coloured by state. A short press focuses the session's Konsole window or opens one attached to it; a
+long press replaces that window.
 
 Spec: the Claude Doc "opendeck-plasma-sbx-claude". Research and measurements behind it: `docs/`.
 
@@ -19,13 +19,13 @@ sessions run, an **agent** runs them. The controller knows them only through the
 | `plugin/src/core/` | Pure logic, no I/O: slot assignment, feed lifetime, parsers |
 | `plugin/src/ui/` | UI adapters: `plasma6.ts` (Konsole windows, KWin focus) |
 | `plugin/src/hosts/` | Host adapters: `sbx.ts` (Docker sandboxes) |
-| `plugin/src/agents/` | Agent adapters: `claude.ts` (watcher, nudge hooks, `claude attach`) |
+| `plugin/src/agents/` | Agent adapters: `claude.ts` (watcher, nudge hooks, `claude attach`), `codex.ts` (app-server proxy, `codex resume`) |
 | `plugin/src/sys/` | Process helpers shared by UI and host adapters |
 | `plugin/src/opendeck.ts`, `render.ts` | OpenAction protocol client, key images |
 | `watcher/` | Claude's in-sandbox scripts: `deck-watch.sh` (session snapshots), `install-hooks.sh` (nudge hooks) |
 | `tools/` | For users: `install-plugin.sh`, `virtual-deck.sh` |
-| `dev/` | For development: headless OpenDeck session, fakes for `sbx`/`claude`/`konsole`/`qdbus6` |
-| `docs/` | Install guide, virtual deck, findings, research |
+| `dev/` | For development: headless OpenDeck session, fakes for `sbx`/`claude`/`codex`/`konsole`/`qdbus6` |
+| `docs/` | Install guide, virtual deck, findings, research (`research/codex.md`: how the Codex daemon behaves) |
 
 ## Develop
 

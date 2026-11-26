@@ -1,7 +1,8 @@
 # Installing the plugin
 
 Needs: OpenDeck 2.14+, Node ≥ 20 on the laptop (OpenDeck runs the plugin with the system `node`),
-`sbx`, Konsole, KWin (Plasma 6, `qdbus6`). For a deck without hardware see `virtual-deck.md`.
+`sbx`, Konsole, KWin (Plasma 6, `qdbus6`). In the sandboxes: Claude Code, Codex CLI (0.157+, logged in
+once per sandbox with `codex login`), or both. For a deck without hardware see `virtual-deck.md`.
 
 ## Install or update
 
@@ -23,18 +24,23 @@ panel was added.
 
 ## What happens
 
-Within seconds the plugin finds your running sandboxes (`sbx ls`), and for each one:
-- installs the nudge hooks into that sandbox's `/home/agent/.claude/settings.json`
-  (merged, tagged `DECK_HOOK`, backup next to it as `settings.json.deck-backup`);
-- starts one watcher (`sbx exec -i <sandbox> bash -c …`).
+Within seconds the plugin finds your running sandboxes (`sbx ls`). In each one it checks which agents
+are installed (one `sbx exec`, again after the sandbox restarts) and starts a feed per agent:
+- **Claude Code:** installs the nudge hooks into the sandbox's `/home/agent/.claude/settings.json`
+  (merged, tagged `DECK_HOOK`, backup next to it as `settings.json.deck-backup`) and starts one watcher
+  (`sbx exec -i <sandbox> bash -c …`). Background sessions (`claude --bg`) get keys.
+- **Codex:** installs nothing. It starts the Codex daemon if no Codex session has yet and follows it
+  through `sbx exec -i <sandbox> sh -c '… codex app-server proxy'`. Every interactive Codex session
+  lives in that daemon, so every one gets a key: start `codex` in the sandbox and close the terminal
+  whenever you like; the session keeps running.
 
-Each background session that is working or blocked gets a key. A session that is already done, failed
-or stopped when first seen gets no key (its finish time is unknown); it gets one if it works again.
-A session keeps its key while it lives; after it has been done/failed/stopped/offline for X, the key
-is freed.
+Each session that is working or blocked gets a key. A session that is already done, failed or stopped
+when first seen gets no key (its finish time is unknown); it gets one if it works again. A session keeps
+its key while it lives; after it has been done/failed/stopped/offline for X, the key is freed. (Codex
+forgets a finished session a minute after its last window closes; the plugin keeps it for X anyway.)
 
-Key colours (label = the session's `state` from `claude agents --json --all`): blue = working,
-yellow = blocked, green = done, red = failed, dark red = stopped, grey = offline.
+Key colours: blue = working, yellow = blocked (waiting for an approval or an answer), green = done,
+red = failed, dark red = stopped, grey = offline.
 
 ## Keys and windows
 
@@ -46,6 +52,10 @@ yellow = blocked, green = done, red = failed, dark red = stopped, grey = offline
 - Windows opened by the plugin are titled `<sandbox> • <session name> • <state>` and the title follows
   the session (state changes, `/rename`). While the session is blocked, the window's taskbar entry is
   highlighted without taking focus.
+- The window runs `claude attach <id>` or `codex resume <id> --remote unix://` in the sandbox. Closing
+  it leaves the session running, for both agents. To detach from inside: Claude, Ctrl+Z; Codex, Ctrl+C
+  and pick **Run in background**. Careful: the Codex dialog highlights *Cancel task*, so Ctrl+C then
+  Enter stops the turn.
 
 ## Settings
 
@@ -65,7 +75,7 @@ start OpenDeck.
 ## Logs and removal
 
 Log: `~/.local/share/opendeck/logs/plugins/dev.opendeck-agent-sessions.sdPlugin.log` (start, sandbox
-list, hooks, watchers, session counts, errors).
+list, agents found per sandbox, hooks, feeds as `sbx/<sandbox>/<agent>`, session counts, errors).
 
 The hooks stay in the sandboxes after removing the plugin; to remove them from one:
 `sbx exec -i <sandbox> bash -c "$(cat watcher/install-hooks.sh)" install-hooks uninstall`.

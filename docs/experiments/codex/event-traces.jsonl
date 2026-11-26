@@ -1,0 +1,20 @@
+## B-passive-watcher
+{"ms":341,"wall":null,"method":"thread/started","status":null}
+{"ms":360,"wall":null,"method":"thread/status/changed","status":{"type":"active","activeFlags":[]}}
+{"ms":361,"wall":null,"method":"turn/started","status":"inProgress"}
+## C-watcher-during-approval
+{"ms":2250,"wall":null,"method":"thread/started","status":null}
+{"ms":2275,"wall":null,"method":"thread/status/changed","status":{"type":"active","activeFlags":[]}}
+{"ms":5146,"wall":null,"method":"thread/status/changed","status":{"type":"active","activeFlags":["waitingOnApproval"]}}
+{"ms":18711,"wall":null,"method":"thread/status/changed","status":{"type":"active","activeFlags":[]}}
+{"ms":20599,"wall":null,"method":"thread/status/changed","status":{"type":"idle"}}
+## C-resume-redelivers-approval
+{"ms":287,"wall":null,"method":"item/commandExecution/requestApproval","status":null}
+{"ms":4310,"wall":null,"method":"serverRequest/resolved","status":null}
+{"ms":4310,"wall":null,"method":"thread/status/changed","status":{"type":"active","activeFlags":[]}}
+{"ms":6197,"wall":null,"method":"thread/status/changed","status":{"type":"idle"}}
+{"ms":6197,"wall":null,"method":"turn/completed","status":"completed"}
+## E-attach-keeps-loaded
+{"ms":2479,"wall":"15:10:23","method":"thread/status/changed","status":{"type":"idle"}}
+{"ms":137004,"wall":"15:12:38","method":"thread/status/changed","status":{"type":"notLoaded"}}
+{"ms":137007,"wall":"15:12:38","method":"thread/closed","status":null}
