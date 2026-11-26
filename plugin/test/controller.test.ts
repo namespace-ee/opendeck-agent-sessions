@@ -12,7 +12,7 @@ const MIN = 60_000;
 
 interface FakeFeed { agent: string; env: string; sink: FeedSink; alive: boolean; silent: boolean; onExit: (c: number | null) => void }
 
-function setup(status = "running", opts: { agents?: string[]; present?: string[]; idleStop?: boolean } = {}) {
+function setup(status = "running", opts: { agents?: string[]; present?: string[]; idleStop?: boolean; heartbeatMs?: number } = {}) {
 	let present = opts.present ?? opts.agents ?? ["claude"];
 	const detections: string[] = [];
 	let now = 1_000_000;
@@ -40,6 +40,7 @@ function setup(status = "running", opts: { agents?: string[]; present?: string[]
 	const agent = (id: string): AgentAdapter => ({
 		id,
 		detectCmd: "true",
+		heartbeatMs: opts.heartbeatMs ?? 3 * MIN,
 		setup: async () => ({ ok: true }),
 		start: (_h, env, _o, sink) => {
 			started.push(env);
@@ -201,6 +202,21 @@ test("a watcher with no heartbeat for 2 refreshes + 30 s is replaced", async () 
 	r.advance(6000);
 	await r.c.tick(); // backoff over: new one
 	assert.equal(r.started.length, 2);
+	r.c.stop();
+});
+
+test("the hung-feed grace follows the agent's own heartbeat interval", async () => {
+	const r = setup("running", { heartbeatMs: 10 * MIN });
+	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	await r.c.tick();
+	r.snap("working");
+	r.watchers[0].silent = true;
+	r.advance(20 * MIN + 29_000); // a 3-min agent would have been replaced long ago
+	await r.c.tick();
+	assert.deepEqual(r.stopped, [], "within 2 × 10 min + 30 s");
+	r.advance(2000);
+	await r.c.tick();
+	assert.deepEqual(r.stopped, ["a"]);
 	r.c.stop();
 });
 

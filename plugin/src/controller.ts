@@ -83,9 +83,9 @@ interface Env {
 	feeds: FeedState[];
 }
 
-/** Spec: a feed proves life at least every 120–300 s; deck-watch.sh uses 180 s. */
-const FEED_REFRESH_MS = 180_000;
-const HEARTBEAT_GRACE_MS = 2 * FEED_REFRESH_MS + 30_000;
+/** A feed silent for two of its agent's heartbeat intervals and this much more is taken as hung. */
+const HEARTBEAT_SLACK_MS = 30_000;
+const heartbeatGraceMs = (a: AgentAdapter): number => 2 * a.heartbeatMs + HEARTBEAT_SLACK_MS;
 const RESTART_BACKOFF_MS = 5_000;
 
 export class Controller {
@@ -351,7 +351,7 @@ export class Controller {
 		const now = this.d.now();
 		for (const env of this.envs.values()) {
 			for (const f of env.feeds) {
-				if (f.feed && now - f.lastLineAt > HEARTBEAT_GRACE_MS) {
+				if (f.feed && now - f.lastLineAt > heartbeatGraceMs(f.agent)) {
 					this.d.log(`${f.key}: no heartbeat, restarting feed`);
 					f.feed.stop(); // exit handler marks it offline
 					continue;

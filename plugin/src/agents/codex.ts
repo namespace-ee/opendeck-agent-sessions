@@ -23,14 +23,16 @@ export interface CodexOptions {
 export class CodexAgent implements AgentAdapter {
 	readonly id = "codex";
 	readonly detectCmd = "command -v codex";
+	readonly heartbeatMs: number;
 	private readonly opts: CodexOptions;
 
 	constructor(opts: CodexOptions) {
 		this.opts = opts;
+		this.heartbeatMs = opts.refreshMs ?? 180_000;
 	}
 
 	start(host: HostAdapter, env: string, opts: FeedOptions, sink: FeedSink): Feed {
-		return new CodexFeed(host.spawn(env, ["sh", "-c", PROXY_CMD]), sink, opts, this.opts);
+		return new CodexFeed(host.spawn(env, ["sh", "-c", PROXY_CMD]), sink, opts, this.opts, this.heartbeatMs);
 	}
 
 	attachArgv(id: string): string[] {
@@ -50,7 +52,10 @@ class CodexFeed implements Feed {
 	private readonly sink: FeedSink;
 	private readonly cfg: CodexOptions;
 
-	constructor(p: Proc, sink: FeedSink, opts: FeedOptions, cfg: CodexOptions) {
+	private readonly heartbeatMs: number;
+
+	constructor(p: Proc, sink: FeedSink, opts: FeedOptions, cfg: CodexOptions, heartbeatMs: number) {
+		this.heartbeatMs = heartbeatMs;
 		this.p = p;
 		this.sink = sink;
 		this.cfg = cfg;
@@ -97,7 +102,7 @@ class CodexFeed implements Feed {
 			const recent = await this.rpc.request<{ data?: ThreadInfo[] }>("thread/list", { limit: 50, sortKey: "updated_at" });
 			this.model.seedRecent(recent?.data ?? [], Date.now());
 			await this.refresh();
-			this.timer = setInterval(() => void this.refresh(), this.cfg.refreshMs ?? 180_000);
+			this.timer = setInterval(() => void this.refresh(), this.heartbeatMs);
 			this.timer.unref?.();
 		} catch (err) {
 			this.fail(`start failed: ${String(err)}`);

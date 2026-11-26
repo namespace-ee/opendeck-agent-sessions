@@ -13,7 +13,7 @@ export interface SetupResult {
 export interface FeedSink {
 	/** The agent's full current session list in this environment. */
 	snapshot(sessions: AgentSession[]): void;
-	/** Proof of life: at least every 180 s while the feed is healthy. */
+	/** Proof of life: at least every `heartbeatMs` of the feed's agent while the feed is healthy. */
 	heartbeat(): void;
 	/** Something worth a line in the plugin log (e.g. an error the watcher printed). */
 	log(msg: string): void;
@@ -34,6 +34,9 @@ export interface AgentAdapter {
 	readonly id: string;
 	/** Shell test that succeeds when the agent is installed in an environment (e.g. `command -v claude`). */
 	readonly detectCmd: string;
+	/** Longest gap between a healthy feed's heartbeats. The one source of this number: the adapter makes its feed
+	 *  keep to it, and the controller replaces a feed silent for 2 × this + 30 s. */
+	readonly heartbeatMs: number;
 	/** One-off, best-effort setup in an environment. The feed works without it. */
 	setup?(host: HostAdapter, env: string): Promise<SetupResult>;
 	start(host: HostAdapter, env: string, opts: FeedOptions, sink: FeedSink): Feed;

@@ -13,13 +13,21 @@ export interface ClaudeScripts {
 	installHooks: string;
 }
 
+export interface ClaudeOptions {
+	/** Watcher refresh and heartbeat interval (default 180 s; each refresh costs the sandbox ~0.24 s CPU).
+	 *  Passed to the watcher as DECK_REFRESH, in whole seconds. */
+	heartbeatMs?: number;
+}
+
 export class ClaudeAgent implements AgentAdapter {
 	readonly id = "claude";
 	readonly detectCmd = "command -v claude";
+	readonly heartbeatMs: number;
 	private readonly scripts: ClaudeScripts;
 
-	constructor(scripts: ClaudeScripts) {
+	constructor(scripts: ClaudeScripts, opts: ClaudeOptions = {}) {
 		this.scripts = scripts;
+		this.heartbeatMs = Math.max(1, Math.round((opts.heartbeatMs ?? 180_000) / 1000)) * 1000;
 	}
 
 	async setup(host: HostAdapter, env: string): Promise<SetupResult> {
@@ -33,7 +41,8 @@ export class ClaudeAgent implements AgentAdapter {
 	}
 
 	start(host: HostAdapter, env: string, _opts: FeedOptions, sink: FeedSink): Feed {
-		const p = host.spawn(env, ["bash", "-c", this.scripts.watcher]);
+		// The watcher prints a line at least every DECK_REFRESH s: set it here so it can't drift from heartbeatMs.
+		const p = host.spawn(env, ["env", `DECK_REFRESH=${this.heartbeatMs / 1000}`, "bash", "-c", this.scripts.watcher]);
 		createInterface({ input: p.stdout }).on("line", (line) => {
 			const msg = parseWatcherLine(line);
 			if (!msg) {

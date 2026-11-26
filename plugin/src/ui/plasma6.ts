@@ -1,6 +1,10 @@
 // Plasma 6 UI: Konsole windows and KWin focus. Spec "Key press and windows": one Konsole window per session,
 // tracked by PID (`konsole --separate` never forks, so the PID owns exactly that window). Focus goes through
 // a temporary KWin script (workspace.activeWindow = the window with that pid).
+//
+// Handles are persisted, so they outlive the process they name: after a reboot or a re-login the same PID can
+// belong to some other Konsole window. A handle therefore also carries the process's start time (field 22 of
+// /proc/<pid>/stat: set at fork, unchanged by exec), and every operation checks both before acting.
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,10 +17,34 @@ export interface Plasma6Config {
 	qdbus: string; // DECK_QDBUS overrides (qdbus6 on Plasma 6)
 }
 
-/** The PID inside a "konsole:<pid>" handle; undefined for anything else (e.g. another UI's handle). */
-export function pidOf(ref: WindowRef | undefined): number | undefined {
-	const m = /^konsole:(\d+)$/.exec(ref ?? "");
-	return m ? Number(m[1]) : undefined;
+export interface KonsoleRef {
+	pid: number;
+	/** Process start time, in clock ticks since boot. */
+	start: number;
+}
+
+/** Parses a "konsole:<pid>:<start>" handle. Undefined for anything else: another UI's handle, or an old
+ *  "konsole:<pid>" one, which can't be told apart from a reused PID and so is treated as closed. */
+export function parseRef(ref: WindowRef | undefined): KonsoleRef | undefined {
+	const m = /^konsole:(\d+):(\d+)$/.exec(ref ?? "");
+	return m ? { pid: Number(m[1]), start: Number(m[2]) } : undefined;
+}
+
+export function formatRef(r: KonsoleRef): WindowRef {
+	return `konsole:${r.pid}:${r.start}`;
+}
+
+/** Start time of a running process (clock ticks since boot); undefined if there is no such process. */
+export function startTimeOf(pid: number): number | undefined {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		// "pid (comm) state ppid …": comm may hold spaces and parentheses, so split after the last ")".
+		// The fields after it start at field 3; starttime is field 22.
+		const v = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[22 - 3]);
+		return Number.isInteger(v) ? v : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** True if pid is a running process whose executable name is konsole. */
@@ -27,6 +55,12 @@ export function isKonsole(pid: number | undefined): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/** The window's PID, if the handle still names the very Konsole process it was made for. */
+export function livePid(ref: WindowRef | undefined): number | undefined {
+	const r = parseRef(ref);
+	return r && isKonsole(r.pid) && startTimeOf(r.pid) === r.start ? r.pid : undefined;
 }
 
 export class Plasma6Ui implements UiAdapter {
@@ -42,11 +76,14 @@ export class Plasma6Ui implements UiAdapter {
 		const p = spawn(this.cfg.konsole, ["--separate", "-p", `tabtitle=${title}`, "-e", ...argv], { detached: true, stdio: "ignore" });
 		p.on("error", () => {});
 		p.unref();
-		return p.pid ? `konsole:${p.pid}` : undefined;
+		if (!p.pid) return undefined;
+		// Read at once, while the child surely still is ours; the start time is there even before konsole exec'd.
+		const start = startTimeOf(p.pid);
+		return start === undefined ? undefined : formatRef({ pid: p.pid, start });
 	}
 
 	isOpen(ref: WindowRef | undefined): boolean {
-		return isKonsole(pidOf(ref));
+		return livePid(ref) !== undefined;
 	}
 
 	async refresh(): Promise<void> {
@@ -54,8 +91,8 @@ export class Plasma6Ui implements UiAdapter {
 	}
 
 	close(ref: WindowRef): void {
-		const pid = pidOf(ref);
-		if (pid && isKonsole(pid)) process.kill(pid, "SIGTERM");
+		const pid = livePid(ref);
+		if (pid) process.kill(pid, "SIGTERM");
 	}
 
 	focus(ref: WindowRef): Promise<void> {
@@ -81,9 +118,10 @@ export class Plasma6Ui implements UiAdapter {
 		return [label, name, state].map((s) => s.replaceAll("%", "")).join(" • ");
 	}
 
+	/** Never hands out a PID the handle no longer owns. */
 	private pid(ref: WindowRef): number {
-		const pid = pidOf(ref);
-		if (pid === undefined) throw new Error(`not a Konsole window: ${ref}`);
+		const pid = livePid(ref);
+		if (pid === undefined) throw new Error(`not an open Konsole window: ${ref}`);
 		return pid;
 	}
 
