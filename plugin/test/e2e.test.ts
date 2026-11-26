@@ -1,0 +1,129 @@
+// End to end: built plugin ↔ fake OpenDeck, with fake sbx/claude/konsole/qdbus6 (dev/fake).
+// Run `npm run build` first (npm test does).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { FakeOpenDeck } from "./harness.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fake = resolve(here, "../../dev/fake");
+const UUID = "dev.opendeck-plasma-sbx-claude.sdPlugin";
+const pluginDir = resolve(here, "../dist", UUID);
+
+const tmp = mkdtempSync(join(tmpdir(), "deck-e2e-"));
+const agentsFile = join(tmp, "agents.json");
+const log = join(tmp, "fake.log");
+const fifo = join(tmp, "deck-watch.fifo");
+const home = join(tmp, "home");
+
+type Row = { id: string; sessionId: string; name: string; startedAt: number; state: string };
+const row = (id: string, startedAt: number, state: string): Row & { kind: string; status: string; cwd: string } => ({
+	id, sessionId: `${id}-uuid`, name: `task ${id}`, startedAt, state, kind: "background", status: "idle", cwd: "/x",
+});
+function setAgents(rows: Row[]): void {
+	writeFileSync(agentsFile, JSON.stringify(rows));
+	// nudge the watcher the way a hook does (non-blocking: the watcher holds the FIFO open)
+	if (existsSync(fifo)) {
+		const fd = openSync(fifo, "w");
+		writeFileSync(fd, "\n");
+		closeSync(fd);
+	}
+}
+const logLines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+
+let od: FakeOpenDeck;
+let keys: string[];
+
+before(async () => {
+	setAgents([row("aaaa1111", 1000, "working"), row("bbbb2222", 2000, "blocked")]);
+	od = new FakeOpenDeck(pluginDir, UUID, {
+		...process.env,
+		HOME: home, // the hook installer runs "inside the sandbox" = locally: keep it away from real settings
+		DECK_SBX: join(fake, "sbx"),
+		DECK_KONSOLE: join(fake, "konsole"),
+		DECK_QDBUS: join(fake, "qdbus6"),
+		DECK_FAKE_AGENTS: agentsFile,
+		DECK_FAKE_LOG: log,
+		DECK_FIFO: fifo,
+		DECK_DEBOUNCE: "0.05",
+		DECK_FOLLOWUP: "0.2",
+	});
+	await od.start();
+	keys = od.placeGrid(2, 5);
+});
+
+after(async () => {
+	await od?.stop();
+	for (const l of logLines()) {
+		const m = /^konsole (\d+) /.exec(l);
+		if (m) try { process.kill(Number(m[1])); } catch { /* gone */ }
+	}
+});
+
+test("installs the hooks in the sandbox's user settings", async () => {
+	await od.waitFor(() => existsSync(join(home, ".claude/settings.json")), 8000, "hook install");
+	const s = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
+	assert.equal(Object.keys(s.hooks).length, 8);
+});
+
+test("first snapshot fills keys in sort order, the rest stay empty", async () => {
+	await od.waitFor(() => od.label("k00") === "working" && od.label("k01") === "needs you", 8000, "first states");
+	for (const k of keys.slice(2)) assert.equal(od.label(k), "", `${k} empty`);
+});
+
+test("a nudge updates a key within a second, other keys keep their place", async () => {
+	const t0 = Date.now();
+	setAgents([row("aaaa1111", 1000, "done"), row("bbbb2222", 2000, "blocked"), row("cccc3333", 500, "working")]);
+	await od.waitFor(() => od.label("k00") === "done", 3000, "done on k00");
+	assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+	await od.waitFor(() => od.label("k02") === "working", 3000, "new session on k02");
+	assert.equal(od.label("k01"), "needs you", "sticky: the earlier-started new session did not move others");
+});
+
+test("short press opens one attach window for that session", async () => {
+	od.keyDown("k01");
+	od.keyUp("k01");
+	await od.waitFor(() => logLines().some((l) => l.startsWith("konsole ")), 5000, "konsole launch");
+	const launch = logLines().find((l) => l.startsWith("konsole "))!;
+	assert.match(launch, /^konsole \d+ --separate -e \S+\/sbx exec -it local claude attach bbbb2222$/);
+});
+
+test("second short press focuses that window through a one-shot KWin script", async () => {
+	const pid = Number(/^konsole (\d+)/.exec(logLines().find((l) => l.startsWith("konsole "))!)![1]);
+	od.keyDown("k01");
+	od.keyUp("k01");
+	await od.waitFor(() => logLines().some((l) => l.includes("unloadScript")), 5000, "kwin script");
+	const calls = logLines().filter((l) => l.startsWith("qdbus6 "));
+	assert.match(calls[0], /loadScript \S+deck-focus-\S+\.js deck-focus-/);
+	assert.match(calls[1], /\/Scripting\/Script7 org\.kde\.kwin\.Script\.run/);
+	assert.match(calls[2], /unloadScript deck-focus-/);
+	assert.match(readFileSync(`${log}.kwin.js`, "utf8"), new RegExp(`w\\.pid === ${pid}\\b`));
+	assert.equal(logLines().filter((l) => l.startsWith("konsole ")).length, 1, "no second window");
+});
+
+test("long press replaces the window with a fresh attach", async () => {
+	const first = Number(/^konsole (\d+)/.exec(logLines().find((l) => l.startsWith("konsole "))!)![1]);
+	od.keyDown("k01");
+	await new Promise((r) => setTimeout(r, 800));
+	od.keyUp("k01");
+	await od.waitFor(() => logLines().filter((l) => l.startsWith("konsole ")).length === 2, 5000, "second konsole");
+	await new Promise((r) => setTimeout(r, 300));
+	assert.throws(() => process.kill(first, 0), "old window closed");
+});
+
+test("slot map and windows are persisted in global settings", async () => {
+	await od.waitFor(() => !!(od.globalSettings.slots as object | undefined) && Object.keys(od.globalSettings.windows ?? {}).length === 1, 5000, "persist");
+	const slots = od.globalSettings.slots as Record<string, { slot: number }>;
+	assert.equal(slots["aaaa1111-uuid"].slot, 0);
+	assert.equal(slots["bbbb2222-uuid"].slot, 1);
+	assert.equal(slots["cccc3333-uuid"].slot, 2);
+});
+
+test("claude rm frees the key at once", async () => {
+	setAgents([row("bbbb2222", 2000, "blocked"), row("cccc3333", 500, "working")]);
+	await od.waitFor(() => od.label("k00") === "", 3000, "k00 empty");
+	assert.equal(od.label("k01"), "needs you");
+});

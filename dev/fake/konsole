@@ -1,0 +1,8 @@
+#!/bin/bash
+# Fake konsole: records its args and stays alive until killed. Its /proc/<pid>/comm is "konsole"
+# (the script's file name), so the plugin's window tracking treats it as a real Konsole window.
+echo "konsole $$ $*" >> "${DECK_FAKE_LOG:-/dev/null}"
+sleep 600 &
+child=$!
+trap 'kill $child 2>/dev/null; exit 0' TERM
+wait $child

@@ -1,0 +1,24 @@
+{
+	"Name": "Claude sessions (sbx)",
+	"Author": "opendeck-plasma-sbx-claude",
+	"Version": "0.1.0",
+	"Description": "Shows the Claude Code background sessions of your Docker sandboxes, one per key.",
+	"Icon": "icons/plugin",
+	"Category": "Claude",
+	"CategoryIcon": "icons/plugin",
+	"CodePath": "bin/plugin.mjs",
+	"OS": [{ "Platform": "linux", "MinimumVersion": "0" }],
+	"SDKVersion": 2,
+	"Software": { "MinimumVersion": "6.0" },
+	"Actions": [
+		{
+			"UUID": "__PLUGIN_ID__.session",
+			"Name": "Claude session",
+			"Tooltip": "One key of the session block. Place several; they fill row by row.",
+			"Icon": "icons/action",
+			"Controllers": ["Keypad"],
+			"SupportedInMultiActions": false,
+			"States": [{ "Image": "icons/action" }]
+		}
+	]
+}

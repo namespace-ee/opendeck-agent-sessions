@@ -1,0 +1,4 @@
+#!/bin/bash
+# Fake claude: `claude agents --json --all` prints the JSON file $DECK_FAKE_AGENTS.
+[ "$1 $2" = "agents --json" ] && { cat "${DECK_FAKE_AGENTS:?}"; exit 0; }
+echo "fake claude: unsupported: $*" >&2; exit 2

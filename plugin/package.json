@@ -7,12 +7,16 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --import tsx --test 'test/**/*.test.ts'",
-    "typecheck": "tsc --noEmit"
+    "test": "node build.mjs >/dev/null && node --import tsx --test 'test/**/*.test.ts'",
+    "typecheck": "tsc --noEmit",
+    "build": "node build.mjs"
   },
   "devDependencies": {
     "@types/node": "^22",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
-    "typescript": "^5.8"
+    "typescript": "^5.8",
+    "ws": "^8.23.0"
   }
 }

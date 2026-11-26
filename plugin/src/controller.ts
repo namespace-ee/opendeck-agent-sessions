@@ -1,0 +1,269 @@
+// Glue between OpenDeck events, sandboxes/watchers, the pure core and the desktop.
+import { assign, orderSlots, type SlotMap } from "./core/slots.ts";
+import { decide, noteSnapshot, type SandboxInfo, type WatcherState } from "./core/lifetime.ts";
+import { parseSbxLs, parseWatcherLine } from "./core/snapshot.ts";
+import { isLive, type KeyPos, type Session } from "./core/types.ts";
+import { renderKey, type KeyView } from "./render.ts";
+
+export interface Settings {
+	/** Spec: X, e.g. 30 min. A non-live session frees its key after X; a sandbox with no live session for X lets go of its watcher. */
+	timeoutMinutes: number;
+	/** Spec: every 30 s. */
+	lsIntervalSeconds: number;
+	/** Not in spec (default, to confirm): hold at least this long for a long press. */
+	longPressMs: number;
+}
+export const DEFAULT_SETTINGS: Settings = { timeoutMinutes: 30, lsIntervalSeconds: 30, longPressMs: 600 };
+
+/** What the controller persists in the plugin's global settings. */
+export interface Persisted {
+	slots?: SlotMap;
+	/** sessionId → Konsole PID */
+	windows?: Record<string, number>;
+	settings?: Partial<Settings>;
+}
+
+export interface Deps {
+	now(): number;
+	setImage(context: string, image: string): void;
+	showAlert(context: string): void;
+	persist(p: Persisted): void;
+	log(msg: string): void;
+	sbxLs(): Promise<string>;
+	installHooks(sandbox: string): Promise<{ ok: boolean; changed?: boolean; error?: string }>;
+	startWatcher(sandbox: string, onLine: (l: string) => void, onExit: (code: number | null) => void): { stop(): void };
+	isWindow(pid: number | undefined): boolean;
+	openAttach(sandbox: string, id: string): number | undefined;
+	closeWindow(pid: number): void;
+	focusWindow(pid: number): Promise<void>;
+}
+
+interface Sandbox {
+	info: SandboxInfo;
+	watcher?: { stop(): void };
+	state?: WatcherState;
+	/** We asked it to stop for idleness. */
+	stopping?: boolean;
+	hooksInstalled?: boolean;
+	sessions: Session[];
+	online: boolean;
+	lastLineAt: number;
+}
+
+/** Spec: watcher refreshes every 120–300 s and prints a heartbeat each time; deck-watch.sh uses 180 s. */
+const WATCHER_REFRESH_MS = 180_000;
+const HEARTBEAT_GRACE_MS = 2 * WATCHER_REFRESH_MS + 30_000;
+const RESTART_BACKOFF_MS = 5_000;
+
+export class Controller {
+	private keys = new Map<string, KeyPos>();
+	private slots: SlotMap = {};
+	private windows: Record<string, number> = {};
+	private settings: Settings = { ...DEFAULT_SETTINGS };
+	private sandboxes = new Map<string, Sandbox>();
+	private drawn = new Map<string, string>();
+	private pressedAt = new Map<string, { at: number; timer: ReturnType<typeof setTimeout>; long: boolean }>();
+	private timer: ReturnType<typeof setInterval> | undefined;
+	private ready = false;
+	private readonly d: Deps;
+
+	constructor(d: Deps) {
+		this.d = d;
+	}
+
+	/** Called once global settings arrive (or with {} if there are none). */
+	load(p: Persisted): void {
+		this.slots = p.slots ?? {};
+		this.windows = p.windows ?? {};
+		this.settings = { ...DEFAULT_SETTINGS, ...(p.settings ?? {}) };
+		this.ready = true;
+		void this.tick();
+		this.timer = setInterval(() => void this.tick(), this.settings.lsIntervalSeconds * 1000);
+	}
+
+	stop(): void {
+		if (this.timer) clearInterval(this.timer);
+		for (const sb of this.sandboxes.values()) sb.watcher?.stop();
+	}
+
+	// ── OpenDeck events ────────────────────────────────────────────────
+
+	keyAppeared(context: string, row: number, column: number): void {
+		this.keys.set(context, { context, row, column });
+		this.drawn.delete(context);
+		this.update();
+	}
+
+	keyDisappeared(context: string): void {
+		this.keys.delete(context);
+		this.drawn.delete(context);
+		this.update();
+	}
+
+	keyDown(context: string): void {
+		const timer = setTimeout(() => {
+			const p = this.pressedAt.get(context);
+			if (p) {
+				p.long = true;
+				void this.longPress(context);
+			}
+		}, this.settings.longPressMs);
+		this.pressedAt.set(context, { at: this.d.now(), timer, long: false });
+	}
+
+	keyUp(context: string): void {
+		const p = this.pressedAt.get(context);
+		this.pressedAt.delete(context);
+		if (!p) return;
+		clearTimeout(p.timer);
+		if (!p.long) void this.shortPress(context);
+	}
+
+	// ── presses ────────────────────────────────────────────────────────
+
+	private sessionAt(context: string): [string, SlotMap[string]] | undefined {
+		const idx = orderSlots([...this.keys.values()]).findIndex((k) => k.context === context);
+		if (idx < 0) return undefined;
+		return Object.entries(this.slots).find(([, e]) => e.slot === idx);
+	}
+
+	private async shortPress(context: string): Promise<void> {
+		const hit = this.sessionAt(context);
+		if (!hit) return;
+		const [sid, e] = hit;
+		if (e.state === "offline") return this.d.showAlert(context);
+		const pid = this.windows[sid];
+		if (this.d.isWindow(pid)) {
+			try {
+				await this.d.focusWindow(pid);
+			} catch (err) {
+				this.d.log(`focus failed: ${String(err)}`);
+				this.d.showAlert(context);
+			}
+			return;
+		}
+		this.open(sid, e.sandbox, e.id);
+	}
+
+	private async longPress(context: string): Promise<void> {
+		const hit = this.sessionAt(context);
+		if (!hit) return;
+		const [sid, e] = hit;
+		if (e.state === "offline") return this.d.showAlert(context);
+		const pid = this.windows[sid];
+		if (this.d.isWindow(pid)) this.d.closeWindow(pid);
+		this.open(sid, e.sandbox, e.id);
+	}
+
+	private open(sid: string, sandbox: string, id: string): void {
+		const pid = this.d.openAttach(sandbox, id);
+		if (pid) this.windows[sid] = pid;
+		else delete this.windows[sid];
+		this.save();
+	}
+
+	// ── sandboxes and watchers ─────────────────────────────────────────
+
+	async tick(): Promise<void> {
+		const now = this.d.now();
+		let list: SandboxInfo[] | undefined;
+		try {
+			list = parseSbxLs(await this.d.sbxLs());
+		} catch (err) {
+			this.d.log(String(err)); // keep the last good list
+		}
+		if (list) {
+			const seen = new Set(list.map((s) => s.name));
+			for (const info of list) {
+				const sb = this.sandboxes.get(info.name) ?? { info, sessions: [], online: false, lastLineAt: now };
+				sb.info = info;
+				this.sandboxes.set(info.name, sb);
+			}
+			for (const [name, sb] of this.sandboxes) if (!seen.has(name) && !sb.watcher) this.sandboxes.delete(name);
+		}
+		for (const sb of this.sandboxes.values()) {
+			if (sb.watcher && now - sb.lastLineAt > HEARTBEAT_GRACE_MS) {
+				this.d.log(`${sb.info.name}: no heartbeat, restarting watcher`);
+				sb.watcher.stop(); // exit handler marks it offline
+				continue;
+			}
+			const action = decide(sb.info, sb.state, now, { idleMs: this.settings.timeoutMinutes * 60_000, restartBackoffMs: RESTART_BACKOFF_MS });
+			if (action === "start") await this.startWatcher(sb);
+			else if (action === "stop" && sb.watcher) {
+				sb.stopping = true;
+				sb.watcher.stop();
+			}
+		}
+		this.update();
+	}
+
+	private async startWatcher(sb: Sandbox): Promise<void> {
+		const name = sb.info.name;
+		if (!sb.hooksInstalled) {
+			const r = await this.d.installHooks(name);
+			if (!r.ok) this.d.log(`${name}: hook install failed: ${r.error ?? "?"} (watcher still runs; refresh only)`);
+			sb.hooksInstalled = r.ok;
+		}
+		const now = this.d.now();
+		sb.state = { running: true, lastLiveAt: now, idleStoppedAt: null, exitedAt: null };
+		sb.lastLineAt = now;
+		sb.stopping = false;
+		sb.watcher = this.d.startWatcher(
+			name,
+			(line) => this.onWatcherLine(sb, line),
+			(code) => this.onWatcherExit(sb, code),
+		);
+	}
+
+	private onWatcherLine(sb: Sandbox, line: string): void {
+		const now = this.d.now();
+		sb.lastLineAt = now;
+		const msg = parseWatcherLine(sb.info.name, line);
+		if (!msg || msg.t !== "snap") return;
+		sb.sessions = msg.sessions;
+		sb.online = true;
+		if (sb.state) sb.state = noteSnapshot(sb.state, msg.sessions.some((s) => isLive(s.state)), now);
+		this.update();
+	}
+
+	private onWatcherExit(sb: Sandbox, code: number | null): void {
+		const now = this.d.now();
+		sb.watcher = undefined;
+		sb.online = false;
+		sb.state = sb.state
+			? { ...sb.state, running: false, idleStoppedAt: sb.stopping ? now : null, exitedAt: sb.stopping ? null : now }
+			: undefined;
+		this.d.log(`${sb.info.name}: watcher ended (${code}${sb.stopping ? ", idle stop" : ""})`);
+		sb.stopping = false;
+		this.update();
+	}
+
+	// ── keys ───────────────────────────────────────────────────────────
+
+	private update(): void {
+		if (!this.ready) return;
+		const now = this.d.now();
+		const online = new Set([...this.sandboxes.values()].filter((s) => s.online).map((s) => s.info.name));
+		const sessions = [...this.sandboxes.values()].filter((s) => s.online).flatMap((s) => s.sessions);
+		const ordered = orderSlots([...this.keys.values()]);
+		const { slots } = assign({ prev: this.slots, sessions, online, slotCount: ordered.length, now, timeoutMs: this.settings.timeoutMinutes * 60_000 });
+		const changed = JSON.stringify(slots) !== JSON.stringify(this.slots);
+		this.slots = slots;
+		for (const sid of Object.keys(this.windows)) if (!(sid in slots)) delete this.windows[sid];
+		const bySlot = new Map(Object.values(slots).filter((e) => e.slot !== null).map((e) => [e.slot as number, e]));
+		ordered.forEach((k, i) => {
+			const e = bySlot.get(i);
+			const view: KeyView = e ? { state: e.state, sandbox: e.sandbox, name: e.name } : { state: "empty" };
+			const img = renderKey(view);
+			if (this.drawn.get(k.context) !== img) {
+				this.drawn.set(k.context, img);
+				this.d.setImage(k.context, img);
+			}
+		});
+		if (changed) this.save();
+	}
+
+	private save(): void {
+		this.d.persist({ slots: this.slots, windows: this.windows, settings: this.settings });
+	}
+}
