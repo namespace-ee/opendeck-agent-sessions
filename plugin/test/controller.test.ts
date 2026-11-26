@@ -122,6 +122,17 @@ test("a watcher that dies on its own restarts after the backoff, if the sandbox 
 	r.c.stop();
 });
 
+test("after an unexpected watcher end, the restart comes right after the backoff, not at the next round", async () => {
+	const r = setup();
+	r.c.load({ settings: { lsIntervalSeconds: 600 } }); // next regular round is 10 min away
+	await r.c.tick();
+	r.watchers[0].onExit(1);
+	r.advance(6000); // fake clock past the 5 s backoff
+	await new Promise((res) => setTimeout(res, 5600)); // the scheduled restart fires after ~5.2 s real time
+	assert.equal(r.started.length, 2, "restarted without waiting for the 10 min round");
+	r.c.stop();
+});
+
 test("a watcher with no heartbeat for 2 refreshes + 30 s is replaced", async () => {
 	const r = setup();
 	r.c.load({ settings: { lsIntervalSeconds: 3600 } });

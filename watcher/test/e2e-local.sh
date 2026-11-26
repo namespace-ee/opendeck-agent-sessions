@@ -9,6 +9,11 @@ export DECK_REFRESH=600   # FIFO: the real default path, as hooks of daemon-star
 cleanup() { [ -n "${WP:-}" ] && kill "$WP" 2>/dev/null; [ -n "${ID:-}" ] && { claude stop "$ID" >/dev/null 2>&1; claude rm "$ID" >/dev/null 2>&1; }; rm -rf "$T"; }
 trap cleanup EXIT
 
+FIFO=/tmp/deck-watch-$(id -u).fifo
+if [ -p "$FIFO" ] && ls -l /proc/[0-9]*/fd 2>/dev/null | grep -q -- "-> $FIFO$"; then
+	echo "warning: another watcher (e.g. the real plugin watching this sandbox) holds $FIFO;"
+	echo "         nudges are shared between both readers, so this test may miss one (flaky)."
+fi
 CLAUDE_SETTINGS=$T/settings.json bash -c "$(cat "$HERE/install-hooks.sh")" install-hooks install >/dev/null
 bash -c "$(cat "$HERE/deck-watch.sh")" > "$OUT" 2>&1 < <(sleep 3600) & WP=$! # stdin must stay open: EOF = plugin gone
 sleep 1

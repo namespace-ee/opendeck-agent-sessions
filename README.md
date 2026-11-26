@@ -23,10 +23,11 @@ Spec: the Claude Doc "opendeck-plasma-sbx-claude". Research and measurements beh
 ```
 cd plugin
 npm ci
-npm test          # builds dist/, then 30 tests: unit + end-to-end against a fake OpenDeck
+npm test          # builds dist/, then 41 tests: unit + end-to-end against a fake OpenDeck
 npm run build     # dist/dev.opendeck-plasma-sbx-claude.sdPlugin
 watcher/test/install-hooks.test.sh   # hook installer
 watcher/test/e2e-local.sh            # watcher + hooks against one real local session
+watcher/test/heartbeat.test.sh       # busy sandbox still sends heartbeats
 ```
 
 Install: `docs/install.md`. No device: `docs/virtual-deck.md`.

@@ -351,6 +351,9 @@ export class Controller {
 			? { ...sb.state, running: false, idleStoppedAt: sb.stopping ? now : null, exitedAt: sb.stopping ? null : now }
 			: undefined;
 		this.d.log(`${sb.info.name}: watcher ended (${code}${sb.stopping ? ", idle stop" : ""})`);
+		// Unexpected end (exec dropped, or we replaced a silent one): restart right after the backoff instead
+		// of waiting for the next sbx round, so the sandbox shows offline as briefly as possible.
+		if (!sb.stopping && this.ready) setTimeout(() => void this.tick(), RESTART_BACKOFF_MS + 200).unref?.();
 		sb.stopping = false;
 		this.update();
 	}

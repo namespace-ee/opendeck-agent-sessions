@@ -30,6 +30,7 @@ trap 'exit 0' TERM INT HUP
 trap 'kill "$helper" 2>/dev/null' EXIT # never leave the helper behind
 
 prev=""
+last_out=$SECONDS # when we last printed anything; the plugin needs a line at least every REFRESH
 emit() {
 	local cur
 	cur=$("$CLAUDE" agents --json --all </dev/null 2>/dev/null |
@@ -38,18 +39,23 @@ emit() {
 	if [ "$cur" != "$prev" ]; then
 		printf '{"t":"snap","at":%s,"sessions":%s}\n' "$(date +%s%3N)" "$cur"
 		prev=$cur
+		last_out=$SECONDS
 	fi
 }
+heartbeat() { printf '{"t":"hb","at":%s}\n' "$(date +%s%3N)"; last_out=$SECONDS; }
 drain() { while read -r -t 0.05 -u 3 _; do :; done; }
 
 emit
 while :; do
-	if read -r -t "$REFRESH" -u 3 _; then
+	# Wait for a nudge, but never past the next heartbeat: a busy sandbox nudges constantly, and if its
+	# states don't change we'd otherwise print nothing and look hung to the plugin.
+	wait=$((REFRESH - (SECONDS - last_out))); [ "$wait" -lt 1 ] && wait=1
+	if read -r -t "$wait" -u 3 _; then
 		sleep "$DEBOUNCE"; drain; emit
 		if read -r -t "$FOLLOWUP" -u 3 _; then sleep "$DEBOUNCE"; drain; fi
 		emit
 	else
-		emit
-		printf '{"t":"hb","at":%s}\n' "$(date +%s%3N)"
+		emit # unprompted refresh catches anything hooks missed
 	fi
+	[ $((SECONDS - last_out)) -ge "$REFRESH" ] && heartbeat
 done
