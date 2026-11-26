@@ -61,6 +61,16 @@ test("done session keeps its key until X, then releases and does not come back",
 	assert.equal(slotOf(r5.slots, a1), null, "stays released, not re-added as new");
 });
 
+test("a released session stays released across its sandbox going offline and back (plugin restart)", () => {
+	const a1 = s("a", 1, "done");
+	const r1 = run({}, [a1], 0);
+	const r2 = run(r1.slots, [a1], X); // released at X
+	assert.equal(slotOf(r2.slots, a1), null);
+	const r3 = run(r2.slots, [], X + 1, 4, new Set()); // restart: no watcher has reported yet
+	const r4 = run(r3.slots, [a1], X + 2); // watcher reports, session still done
+	assert.equal(slotOf(r4.slots, a1), null, "must not come back as new");
+});
+
 test("released session that becomes live again gets a key", () => {
 	const a1 = s("a", 1, "done");
 	const r1 = run({}, [a1], 0);
@@ -84,7 +94,7 @@ test("offline sandbox: keys stay, show offline, time out after X", () => {
 	assert.equal(r2.slots[a1.sessionId].state, "offline");
 	assert.equal(slotOf(r2.slots, a1), 0);
 	const r3 = run(r2.slots, [b1], 5 + X, 4, new Set(["b"]));
-	assert.equal(r3.slots[a1.sessionId], undefined, "released while offline: dropped");
+	assert.equal(slotOf(r3.slots, a1), null, "released while offline: key freed, entry kept");
 	assert.equal(slotOf(r3.slots, b1), 1);
 });
 

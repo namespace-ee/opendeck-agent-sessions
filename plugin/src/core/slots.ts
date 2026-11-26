@@ -61,7 +61,12 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 			candidates.push(s); // released earlier, live again: competes for a free key below
 			continue;
 		}
-		if (slot === null && !s) continue; // released and its sandbox is offline: nothing to keep
+		if (slot === null && !s) {
+			// Released, and its sandbox is offline (e.g. right after a plugin start, before any watcher
+			// reported). Keep the entry unchanged, or the session would come back as "new" with a fresh X.
+			slots[sid] = { ...e, slot: null, state, inactiveSince };
+			continue;
+		}
 		slots[sid] = { slot, sandbox: e.sandbox, id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince };
 		if (slot !== null) used.add(slot);
 	}
