@@ -5,7 +5,7 @@ background sessions, Codex sessions) of every running Docker sandbox (`sbx`), on
 coloured by state. A short press focuses the session's Konsole window or opens one attached to it; a
 long press replaces that window.
 
-Spec: the Claude Doc "opendeck-plasma-sbx-claude". Research and measurements behind it: `docs/`.
+Spec: `docs/spec.md` (goal, requirements, design, what is verified and open). Research and measurements behind it: `docs/`.
 
 ## Layout
 
@@ -25,7 +25,7 @@ sessions run, an **agent** runs them. The controller knows them only through the
 | `watcher/` | Claude's in-sandbox scripts: `deck-watch.sh` (session snapshots on file changes), `install-hooks.sh` (removes hooks earlier versions installed) |
 | `tools/` | For users: `install-plugin.sh`, `virtual-deck.sh` |
 | `dev/` | For development: headless OpenDeck session, fakes for `sbx`/`claude`/`codex`/`konsole`/`qdbus6` |
-| `docs/` | Install guide, virtual deck, findings, research (`research/codex.md`: how the Codex daemon behaves) |
+| `docs/` | Spec (`spec.md`), install guide, virtual deck, findings, research (`research/codex.md`: how the Codex daemon behaves) |
 
 ## Develop
 
