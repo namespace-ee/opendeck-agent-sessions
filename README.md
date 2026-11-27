@@ -41,3 +41,19 @@ watcher/test/heartbeat.test.sh       # busy sandbox still sends heartbeats
 ```
 
 Install: `docs/install.md`. No device: `docs/virtual-deck.md`.
+
+## Notes
+
+Things that cost time to find out. Record new ones here.
+
+- **No key for a Claude session?** The deck shows background sessions only (`kind == "background"` in
+  `claude agents --json --all`). An interactive session has no key until it is backgrounded with `<`.
+  Check: `sbx exec <sandbox> claude agents --json --all | jq -c '.[] | {kind, state, name, id}'`.
+- **Who holds a sandbox awake:** `sbx inspect <sandbox> --json` → `sessions`, the daemon's own count of
+  `sbx exec` clients (the deck's feeds included); it matches `pgrep -af 'sbx (exec|run)'` on the laptop.
+  Don't count processes inside the sandbox: exec'd processes can outlive their closed `sbx exec`.
+- **sbx timing:** a sandbox stops ~30 s after its last exec ends; idle execs are never timed out;
+  `last_used_at` moves only when a new exec starts, never while an attach window stays open.
+- **Behaviour that stops on its own** (the deck letting go of a sandbox, a feed giving up) is a design
+  decision: state its rules in `docs/install.md` and agree on them before building or changing it. When
+  logic is replaced, remove the old path entirely.
