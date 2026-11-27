@@ -89,7 +89,7 @@ export class CodexModel {
 		if (t.status) this.applyStatus(tracked, t.status, now);
 	}
 
-	/** After a feed (re)start: recently updated TUI threads the daemon has already unloaded, kept as done for
+	/** After a channel (re)open: recently updated TUI threads the daemon has already unloaded, kept as done for
 	 *  what is left of their retention. Threads already tracked are left alone. */
 	seedRecent(list: ThreadInfo[], now: number): void {
 		for (const t of list) {

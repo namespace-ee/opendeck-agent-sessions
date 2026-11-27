@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assign, orderSlots, swapSlots, type SlotMap } from "../src/core/slots.ts";
-import { feedKey, type Session, type SessionState } from "../src/core/types.ts";
+import { originKey, type Session, type SessionState } from "../src/core/types.ts";
 
 const MIN = 60_000;
 const X = 30 * MIN;
@@ -10,9 +10,9 @@ const s = (env: string, startedAt: number, state: SessionState = "working"): Ses
 	const sessionId = `${env}-${startedAt}-${++seq}`;
 	return { host: "sbx", env, agent: "claude", id: sessionId.slice(0, 8), sessionId, name: sessionId, startedAt, state };
 };
-const run = (prev: SlotMap, sessions: Session[], now = 0, slotCount = 4, online = new Set(sessions.map(feedKey))) =>
+const run = (prev: SlotMap, sessions: Session[], now = 0, slotCount = 4, online = new Set(sessions.map(originKey))) =>
 	assign({ prev, sessions, online, slotCount, now, timeoutMs: X });
-const on = (env: string) => feedKey({ host: "sbx", env, agent: "claude" });
+const on = (env: string) => originKey({ host: "sbx", env, agent: "claude" });
 const slotOf = (m: SlotMap, x: Session) => m[x.sessionId]?.slot;
 
 test("swapSlots exchanges two keys' sessions; an empty key takes the other's session; result stays sticky", () => {

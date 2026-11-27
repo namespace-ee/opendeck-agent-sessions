@@ -3,7 +3,7 @@
 /** A session's state as the deck shows it. Each agent adapter maps its agent's own states onto these. */
 export type SessionState = "working" | "blocked" | "done" | "failed" | "stopped";
 
-/** What a key shows. `offline` = the session's feed is gone (environment stopped, or its watcher died). */
+/** What a key shows. `offline` = its agent can't be followed (environment stopped, watcher or channel gone). */
 export type KeyState = SessionState | "offline";
 
 /** One session as an agent adapter reports it. */
@@ -28,8 +28,8 @@ export interface Origin {
 /** A session tagged with its origin (the controller adds the tags). */
 export interface Session extends AgentSession, Origin {}
 
-/** One feed = one agent in one environment of one host. */
-export const feedKey = (o: Origin): string => `${o.host}/${o.env}/${o.agent}`;
+/** One agent in one environment of one host. */
+export const originKey = (o: Origin): string => `${o.host}/${o.env}/${o.agent}`;
 
 /** A placed key of our action, from willAppear coordinates. */
 export interface KeyPos {

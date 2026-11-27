@@ -19,10 +19,10 @@ the session's state and, when pressed, focuses its window or opens one attached 
 3. A new session lands by sandbox name, then launch time; a shown session keeps its key while it lives,
    across plugin restarts.
 4. An inactive session frees its key after a configurable time X.
-5. Colour each key by state: working, blocked, done, failed, stopped; offline when its feed is gone.
+5. Colour each key by state: working, blocked, done, failed, stopped; offline when its agent can't be followed.
 6. Short press: focus the session's Konsole window, or open one attached to it.
 7. Long press: replace that window with a fresh attach.
-8. Push-based: changes arrive on a long-lived feed, low CPU while idle.
+8. Push-based: changes arrive on long-lived execs, low CPU while idle.
 9. Never wake a stopped sandbox; hold one up only while a session needs it.
 10. Install nothing in a sandbox. Read state only through `sbx`, `claude agents --json --all`, the Codex
     app-server, and KWin/Konsole D-Bus.
@@ -38,26 +38,34 @@ an **agent** reports sessions in one environment (Claude, Codex), a **UI** shows
 
 ```
 laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
-                           ├─ feed per agent: sbx exec -i <sandbox> …  ──▶ sandbox
+                           ├─ environment watcher: sbx exec -i <sandbox> bash -c …    ──▶ sandbox
+                           ├─ channel per stream agent while up: sbx exec -i <sandbox> codex app-server proxy
                            └─ konsole --separate -e sbx exec -it <sandbox> <attach>
 ```
 
 - **Discovery:** `sbx ls --format json` every 30 s, only to find running sandboxes; it never starts one.
-  In each newly running sandbox, one `sbx exec` checks which agents are installed; then one feed per agent.
-- **Feeds:** a long-lived `sbx exec -i`, started right after `sbx ls` reports `running`. It ends when its
-  stdin (the plugin's pipe) closes, so a killed plugin leaves nothing awake. Each feed sends snapshots and
-  a heartbeat at least every 180 s; one silent for 2 × that + 30 s is replaced, after a 5 s backoff.
-- **Claude feed** (`watcher/deck-watch.sh`, sent as `bash -c`): prints `claude agents --json --all`,
-  filtered to `kind == "background"`, when it changes. A small Node notifier (inotify) watches the files
-  that list is built from (`daemon/roster.json`, `jobs/<id>/state.json`, `sessions/<pid>.json`),
-  ignores fields that churn while a session works, and nudges a read 0.1 s after a change. A safety
-  read runs every 30 min; without Node, it reads every 180 s. Each read costs about 0.24 s CPU. Plain
-  `--json` drops `stopped` sessions. Hooks of earlier versions (`DECK_HOOK`) are removed on connect.
-- **Codex feed** (`agents/codex.ts`): `codex app-server daemon start; exec codex app-server proxy`
-  relays the daemon's socket (WebSocket, JSON-RPC). The daemon broadcasts `thread/started`,
-  `thread/status/changed` and `thread/closed` to every client, never approval requests. It lists
-  `thread/loaded/list` every 180 s. The daemon unloads a finished thread 60 s after its last client
-  leaves, so the feed keeps it as done/failed for X. Details: `research/codex.md`.
+- **Environment watcher** (`watcher/env.sh`, with every agent's fragment `watcher/<agent>.sh` before it,
+  sent as `bash -c`): one long-lived `sbx exec -i` per watched sandbox. It reports each agent as
+  `absent`, `down` or `up` (on a change, and after a `probe <agent>` command from the plugin on its
+  stdin), the sessions of line agents, and a heartbeat at least every 180 s; one silent for 2 × that + 30 s
+  is replaced, after a 5 s backoff. It ends when its stdin (the plugin's pipe) closes, so a killed plugin
+  leaves nothing awake. Agents installed later are picked up by its next check (every 2 s, no forks).
+- **Line agent, Claude** (`watcher/claude.sh`): its sessions are `claude agents --json --all`, filtered to
+  `kind == "background"`, printed when they change. A small Node notifier (inotify) watches the files that
+  list is built from (`daemon/roster.json`, `jobs/<id>/state.json`, `sessions/<pid>.json`), ignores
+  fields that churn while a session works, and nudges a read 0.1 s after a change. A safety read runs
+  every 30 min; without Node, it reads every 180 s. Each read costs about 0.24 s CPU. Plain `--json`
+  drops `stopped` sessions.
+- **Stream agent, Codex** (`watcher/codex.sh`, `agents/codex.ts`): `up` while its daemon answers
+  (`codex app-server daemon version`, probed when the socket appears or is newer than the last failed
+  probe, and a dead one every 180 s). `codex` starts the daemon; the deck never does. While Codex is up
+  the plugin opens a channel, `codex app-server proxy`, which relays the daemon's socket (WebSocket,
+  JSON-RPC). The proxy notices its daemon going away only when written to, so the channel pings every
+  15 s; when it ends, the plugin asks the watcher to `probe codex` and reopens the channel only once it
+  reports `up` again. The daemon broadcasts `thread/started`, `thread/status/changed` and `thread/closed`
+  to every client, never approval requests. The channel lists `thread/loaded/list` every 180 s. The daemon
+  unloads a finished thread 60 s after its last client leaves, so the channel keeps it as done/failed for
+  X. Details: `research/codex.md`.
 - **CLI calls:** every short call is `timeout --foreground -k 2 <t> sbx …`. The CLI has no timeout, and
   plain `timeout` moved sbx out of the foreground process group, which hung it.
 
@@ -68,19 +76,19 @@ laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
 | done (green) | `done` | `idle` |
 | failed (red) | `failed` | `systemError`, or last turn `failed` |
 | stopped (dark red) | `stopped` | unloaded while `active` |
-| offline (grey) | feed gone: sandbox stopped or feed hung | same |
+| offline (grey) | watcher (or Codex channel) gone: sandbox stopped, hung, daemon down | same |
 
 Keys show the raw state word ("blocked", not "needs you"); empty keys are black.
 
 ## Sandbox lifetime
 
 A sandbox stops about 30 s after its last exec ends; background sessions don't count, and die with it.
-The feeds are execs, so they decide per sandbox, every round (`core/lifetime.ts`):
+The watcher and channels are execs, so the deck decides per sandbox, every round (`core/lifetime.ts`):
 
-- **Never wake:** feeds start only in a sandbox just listed `running` (`sbx exec` starts a stopped one).
-- **Watch what is up anyway:** if anything else holds it (an attach window, a shell), the feeds stay.
-- **Idle stop:** feeds stop only after X with no working or blocked session, and when
-  `sbx inspect <sandbox> --json` → `sessions` shows them as its only clients. Count unknown: keep watching.
+- **Never wake:** the watcher starts only in a sandbox just listed `running` (`sbx exec` starts a stopped one).
+- **Watch what is up anyway:** if anything else holds it (an attach window, a shell), the watcher stays.
+- **Idle stop:** the watcher and channels stop only after X with no working or blocked session, and when
+  `sbx inspect <sandbox> --json` → `sessions` shows them as its only clients (1, or 2 while Codex is up). Count unknown: keep watching.
 - **Re-arm:** after an idle stop, watch again when someone attaches or `last_used_at` moves. A sandbox
   still running 90 s later with nobody on it doesn't sleep (`sbx run -d`): watch it, no more idle stops
   until it is seen stopped.
@@ -131,13 +139,15 @@ Tested live with Claude Code 2.1.332, Codex CLI 0.172.0, sbx v0.50.0, Plasma/KWi
 - Sessions of both agents keep running with no client; 3 concurrent long-lived execs work.
 - `claude agents --json --all` through `sbx exec`: 0.72 s.
 - Codex: broadcast status events, `waitingOnApproval` survives the client leaving, `resume` re-delivers a
-  pending approval, unload after exactly 60 s.
+  pending approval, unload after exactly 60 s. `codex` starts the daemon itself, from no socket and from
+  a dead one; the watcher reports it up when it answers, and a killed daemon ends the channel within
+  15 s without a retry loop.
 - KWin window `pid` equals the `konsole --separate` PID; the KWin script raises it over a focused
   browser with keyboard focus; D-Bus titles and `demandsAttention` work.
 
 **Open**
 
-- [ ] Suspend and resume: does a feed's stream resume, and does a working session survive?
+- [ ] Suspend and resume: do the execs' streams resume, and does a working session survive?
 - [ ] Focus over a fullscreen app (reports of it failing on Plasma 6.7).
 - [ ] Overflow: with more live sessions than keys, show "+N waiting" on the last key (not drawn yet).
 - [ ] Two-key swap through real hardware.

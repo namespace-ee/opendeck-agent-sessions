@@ -1,15 +1,19 @@
 // Glue between OpenDeck events, the pure core and the adapters. Talks to hosts, agents and the UI only
-// through their interfaces: nothing here knows sbx, Claude, Codex, Konsole or KWin.
+// through their interfaces: nothing here knows sbx, Claude, Codex, Konsole or KWin. Per environment: one
+// watcher (watcher/env.sh with every agent's fragment), plus a channel per stream agent while it is up.
 import { assign, orderSlots, swapSlots, type SlotMap } from "./core/slots.ts";
 import { decide, newLife, type Clients, type EnvInfo, type EnvLife } from "./core/lifetime.ts";
-import { feedKey, isLive, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
+import { originKey, isLive, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
 import { renderKey, type KeyView } from "./render.ts";
 import type { HostAdapter } from "./hosts/host.ts";
-import type { AgentAdapter, Feed } from "./agents/agent.ts";
+import type { AgentAdapter, Channel } from "./agents/agent.ts";
+import { parseWatcherLine, watcherScript, type AgentState } from "./core/watcher.ts";
+import type { Proc } from "./sys/proc.ts";
+import { createInterface } from "node:readline";
 import type { UiAdapter, WindowRef } from "./ui/ui.ts";
 
 export interface Settings {
-	/** Spec: X, e.g. 30 min. A non-live session frees its key after X; an environment whose feeds are all that
+	/** Spec: X, e.g. 30 min. A non-live session frees its key after X; an environment whose watcher and channels are all that
 	 *  holds it lets go of them after X without a live session (core/lifetime.ts). */
 	timeoutMinutes: number;
 	/** Spec: every 30 s. How often hosts list their environments. */
@@ -55,43 +59,65 @@ export interface Deps {
 	persist(p: Persisted): void;
 	log(msg: string): void;
 	hosts: HostAdapter[];
-	/** Each environment gets a feed for every one of these it has installed. */
 	agents: AgentAdapter[];
+	/** watcher/env.sh: the environment watcher's loop (the agents' fragments go before it). */
+	watcher: string;
+	/** The environment watcher prints a line at least this often (default 180 s). */
+	watcherRefreshMs?: number;
 	ui: UiAdapter;
 }
 
-/** One agent in one environment. Whether it should run is decided per environment (core/lifetime.ts). */
-interface FeedState {
+/** One agent in one environment. */
+interface AgentRun {
+	/** originKey: host/env/agent */
 	key: string;
 	agent: AgentAdapter;
-	feed?: Feed;
-	/** We asked it to stop for idleness. */
-	stopping?: boolean;
-	/** When it ended on its own (exec dropped, hung): restart only after a backoff. */
-	exitedAt: number | null;
-	setupDone?: boolean;
-	setupRunning?: boolean;
+	/** As the environment watcher last reported it; undefined until it has (again). */
+	state?: AgentState;
 	sessions: AgentSession[];
+	/** `sessions` are current: reported by the watcher (line agent) or the channel (stream agent). */
 	online: boolean;
+	channel?: Channel;
+	/** We closed it (idle stop, agent down). */
+	channelStopping?: boolean;
+	/** When it ended on its own: reopen only after a backoff. */
+	channelExitedAt: number | null;
+	/** Channels in a row that ended on their own before reporting sessions: each doubles the reopen backoff. */
+	channelFailures: number;
+	/** The open channel has reported sessions. */
+	channelReported?: boolean;
+	channelLastLineAt: number;
+}
+
+interface Watcher {
+	proc: Proc;
+	/** We stopped it for idleness. */
+	stopping: boolean;
 	lastLineAt: number;
 }
 
+/** One environment: one watcher, plus a channel per stream agent that is up. */
 interface Env {
 	host: HostAdapter;
 	info: EnvInfo;
-	/** Agents found installed; undefined until detected (again: after each restart of the environment). */
-	detected?: string[];
-	/** Feeds of the detected agents (kept for one that went missing while its feed still runs). */
-	feeds: FeedState[];
 	life: EnvLife;
-	/** Last lifetime note logged, so a reason that holds for many rounds is logged once. */
+	watcher?: Watcher;
+	/** When the watcher ended on its own (exec dropped, hung): restart only after a backoff. */
+	watcherExitedAt: number | null;
+	agents: AgentRun[];
+	/** Last lifetime note and agent states logged, so what holds for many rounds is logged once. */
 	note?: string;
+	agentsNote?: string;
 }
 
-/** A feed silent for two of its agent's heartbeat intervals and this much more is taken as hung. */
+const envKey = (e: Env): string => `${e.host.id}/${e.info.name}`;
+/** Silent for two heartbeat intervals and this much more: taken as hung. */
 const HEARTBEAT_SLACK_MS = 30_000;
-const heartbeatGraceMs = (a: AgentAdapter): number => 2 * a.heartbeatMs + HEARTBEAT_SLACK_MS;
+const graceMs = (heartbeatMs: number): number => 2 * heartbeatMs + HEARTBEAT_SLACK_MS;
 const RESTART_BACKOFF_MS = 5_000;
+/** A channel that keeps failing (its daemon answers, its proxy doesn't) is retried at most this rarely. */
+const CHANNEL_BACKOFF_MAX_MS = 5 * 60_000;
+const channelBackoffMs = (r: AgentRun): number => Math.min(RESTART_BACKOFF_MS * 2 ** Math.max(0, r.channelFailures - 1), CHANNEL_BACKOFF_MAX_MS);
 /** sbx stops a sandbox 30 s after its last exec ends; one list round (30 s) and slack on top. */
 const SLEEP_GRACE_MS = 90_000;
 
@@ -116,11 +142,13 @@ export class Controller {
 	private readonly d: Deps;
 	private readonly hostById: Map<string, HostAdapter>;
 	private readonly agentById: Map<string, AgentAdapter>;
+	private readonly watcherRefreshMs: number;
 
 	constructor(d: Deps) {
 		this.d = d;
 		this.hostById = new Map(d.hosts.map((h) => [h.id, h]));
 		this.agentById = new Map(d.agents.map((a) => [a.id, a]));
+		this.watcherRefreshMs = Math.max(1, Math.round((d.watcherRefreshMs ?? 180_000) / 1000)) * 1000;
 	}
 
 	/** Called once global settings arrive (or with {} if there are none). */
@@ -162,7 +190,10 @@ export class Controller {
 
 	stop(): void {
 		if (this.timer) clearInterval(this.timer);
-		for (const env of this.envs.values()) for (const f of env.feeds) f.feed?.stop();
+		for (const env of this.envs.values()) {
+			env.watcher?.proc.stop();
+			for (const r of env.agents) r.channel?.stop();
+		}
 	}
 
 	// ── OpenDeck events ────────────────────────────────────────────────
@@ -296,7 +327,7 @@ export class Controller {
 		const host = this.hostById.get(e.host);
 		const agent = this.agentById.get(e.agent);
 		if (!host || !agent) {
-			this.d.log(`${feedKey(e)}: no adapter for this session`);
+			this.d.log(`${originKey(e)}: no adapter for this session`);
 			return this.d.showAlert(context);
 		}
 		const title = this.d.ui.windowTitle(host.label(e.env), e.name, e.state);
@@ -343,9 +374,9 @@ export class Controller {
 		return this.hostById.get(host)?.label(env) ?? env;
 	}
 
-	// ── environments and feeds ─────────────────────────────────────────
+	// ── environments, watchers and channels ────────────────────────────
 
-	/** One round: list every host, then start/stop feeds. Rounds never overlap: a call during a round waits for it. */
+	/** One round: list every host, then start/stop watchers and channels. Rounds never overlap: a call during a round waits for it. */
 	tick(): Promise<void> {
 		this.inflight ??= this.round().finally(() => (this.inflight = undefined));
 		return this.inflight;
@@ -354,22 +385,24 @@ export class Controller {
 	private async round(): Promise<void> {
 		await this.d.ui.refresh().catch((err) => this.d.log(`window refresh failed: ${String(err)}`));
 		await Promise.all(this.d.hosts.map((h) => this.listHost(h)));
-		await Promise.all([...this.envs.values()].filter((e) => e.info.status === "running" && !e.detected).map((e) => this.detect(e)));
 		await Promise.all([...this.envs.values()].map((e) => this.lifetime(e)));
 		this.update();
 	}
 
-	/** Starts or stops an environment's feeds as core/lifetime.ts decides; asks the host for its clients only when needed. */
+	/** Starts or stops an environment's watcher and channels as core/lifetime.ts decides; asks the host for its clients only when needed. */
 	private async lifetime(env: Env): Promise<void> {
-		if (!env.feeds.length) return;
 		const now = this.d.now();
-		for (const f of env.feeds) {
-			if (f.feed && now - f.lastLineAt > heartbeatGraceMs(f.agent)) {
-				this.d.log(`${f.key}: no heartbeat, restarting feed`);
-				f.feed.stop(); // its exit handler marks it offline and starts the backoff
+		if (env.watcher && now - env.watcher.lastLineAt > graceMs(this.watcherRefreshMs)) {
+			this.d.log(`${envKey(env)}: no heartbeat, restarting watcher`);
+			env.watcher.proc.stop(); // its exit handler marks the agents offline and starts the backoff
+		}
+		for (const r of env.agents) {
+			if (r.channel && r.agent.kind === "stream" && now - r.channelLastLineAt > graceMs(r.agent.heartbeatMs)) {
+				this.d.log(`${r.key}: no heartbeat, closing channel`);
+				r.channel.stop();
 			}
 		}
-		const ours = env.feeds.filter((f) => f.feed).length;
+		const ours = (env.watcher ? 1 : 0) + env.agents.filter((r) => r.channel).length;
 		const cfg = { idleMs: this.settings.timeoutMinutes * 60_000, idleStop: env.host.policy.idleStop, sleepGraceMs: SLEEP_GRACE_MS };
 		let d = decide(env.info, env.life, now, ours, undefined, cfg);
 		if (d.action === "ask") {
@@ -378,15 +411,19 @@ export class Controller {
 		}
 		env.life = d.life;
 		if (d.note !== env.note) {
-			if (d.note) this.d.log(`${env.host.id}/${env.info.name}: ${d.note}`);
+			if (d.note) this.d.log(`${envKey(env)}: ${d.note}`);
 			env.note = d.note;
 		}
-		for (const f of env.feeds) {
-			if (d.action === "watch" && !f.feed && (f.exitedAt === null || now - f.exitedAt >= RESTART_BACKOFF_MS)) this.startFeed(env, f);
-			else if (d.action === "idle" && f.feed) {
-				f.stopping = true;
-				f.feed.stop();
+		if (d.action === "watch") {
+			if (!env.watcher && (env.watcherExitedAt === null || now - env.watcherExitedAt >= RESTART_BACKOFF_MS)) this.startWatcher(env);
+			for (const r of env.agents) this.openChannel(env, r);
+		} else if (d.action === "idle") {
+			for (const r of env.agents) r.state = undefined; // nothing reopens while they all end
+			if (env.watcher) {
+				env.watcher.stopping = true;
+				env.watcher.proc.stop();
 			}
+			for (const r of env.agents) this.closeChannel(r);
 		}
 	}
 
@@ -395,7 +432,9 @@ export class Controller {
 		try {
 			list = await host.list();
 		} catch (err) {
-			this.d.log(String(err)); // keep the last good list
+			const msg = String(err);
+			if (msg !== this.lastLsSummary.get(host.id)) this.d.log(msg); // keep the last good list
+			this.lastLsSummary.set(host.id, msg);
 			return;
 		}
 		const summary = list.map((s) => `${s.name}=${s.status}`).join(", ") || "none";
@@ -407,108 +446,174 @@ export class Controller {
 		for (const info of list) {
 			const k = `${host.id}/${info.name}`;
 			seen.add(k);
-			const env: Env = this.envs.get(k) ?? { host, info, feeds: [], life: newLife(this.d.now()) };
-			// Started again: what is installed may have changed.
-			if (env.info.status !== "running" && info.status === "running") env.detected = undefined;
+			const env: Env = this.envs.get(k) ?? {
+				host,
+				info,
+				life: newLife(this.d.now()),
+				watcherExitedAt: null,
+				agents: this.d.agents.map((agent) => ({
+					key: originKey({ host: host.id, env: info.name, agent: agent.id }),
+					agent,
+					sessions: [],
+					online: false,
+					channelExitedAt: null,
+					channelFailures: 0,
+					channelLastLineAt: 0,
+				})),
+			};
 			env.info = info;
 			this.envs.set(k, env);
 		}
 		for (const [k, env] of this.envs) {
-			if (env.host === host && !seen.has(k) && env.feeds.every((f) => !f.feed)) this.envs.delete(k);
+			if (env.host === host && !seen.has(k) && !env.watcher && env.agents.every((r) => !r.channel)) this.envs.delete(k);
 		}
 	}
 
-	/** Which agents are installed: one short command per environment, combining every agent's own test.
-	 *  On failure the environment stays undetected and the next round tries again. */
-	private async detect(env: Env): Promise<void> {
-		const name = env.info.name;
-		const script = this.d.agents.map((a) => `if ${a.detectCmd} >/dev/null 2>&1; then echo ${a.id}; fi`).join("\n");
-		const r = await env.host.run(name, ["sh", "-c", script], 20);
-		if (r.code !== 0) {
-			this.d.log(`${env.host.id}/${name}: agent detection failed (${r.code}): ${r.stderr.trim().slice(0, 200)}`);
+	/** The environment watcher: every agent's fragment, then watcher/env.sh, as one long-lived command. */
+	private startWatcher(env: Env): void {
+		const script = watcherScript(
+			this.d.agents.map((a) => a.fragment),
+			this.d.watcher,
+		);
+		const argv = ["env", `DECK_AGENTS=${this.d.agents.map((a) => a.id).join(" ")}`, `DECK_REFRESH=${this.watcherRefreshMs / 1000}`, "bash", "-c", script];
+		this.d.log(`${envKey(env)}: starting watcher`);
+		const w: Watcher = { proc: env.host.spawn(env.info.name, argv), stopping: false, lastLineAt: this.d.now() };
+		env.watcher = w;
+		env.watcherExitedAt = null;
+		createInterface({ input: w.proc.stdout }).on("line", (line) => this.onWatcherLine(env, w, line));
+		w.proc.onExit((code) => this.onWatcherExit(env, w, code));
+	}
+
+	private onWatcherLine(env: Env, w: Watcher, line: string): void {
+		if (env.watcher !== w) return;
+		const now = this.d.now();
+		w.lastLineAt = now;
+		const m = parseWatcherLine(line);
+		if (!m) {
+			if (line.trim()) this.d.log(`${envKey(env)}: watcher: ${line.slice(0, 200)}`);
 			return;
 		}
-		const found = new Set(r.stdout.split("\n").map((s) => s.trim()));
-		env.detected = this.d.agents.filter((a) => found.has(a.id)).map((a) => a.id);
-		this.d.log(`${env.host.id}/${name}: agents ${env.detected.join(", ") || "none"}`);
-		const now = this.d.now();
-		const byAgent = new Map(env.feeds.map((f) => [f.agent.id, f]));
-		env.feeds = this.d.agents
-			.filter((a) => found.has(a.id) || byAgent.get(a.id)?.feed)
-			.map(
-				(agent) =>
-					byAgent.get(agent.id) ?? {
-						key: feedKey({ host: env.host.id, env: name, agent: agent.id }),
-						agent,
-						sessions: [],
-						online: false,
-						lastLineAt: now,
-						exitedAt: null,
-					},
-			);
-	}
-
-	private startFeed(env: Env, f: FeedState): void {
-		const name = env.info.name;
-		// Setup only speeds updates up; the feed works without it. Run it alongside, not before.
-		if (f.agent.setup && env.host.policy.agentSetup === "auto" && !f.setupDone && !f.setupRunning) {
-			f.setupRunning = true;
-			void f.agent
-				.setup(env.host, name)
-				.then((r) => {
-					if (!r.ok) this.d.log(`${f.key}: setup failed: ${r.error ?? "?"} (feed still runs; refresh only)`);
-					else this.d.log(`${f.key}: setup ${r.changed ? "done" : "already done"}`);
-					f.setupDone = r.ok;
-				})
-				.finally(() => (f.setupRunning = false));
+		if (m.t === "hb") {
+			// Line agents report on change only, so a session that stays working past X sends no snapshot:
+			// a heartbeat while the latest list has a live session counts as live too.
+			for (const r of env.agents) if (r.agent.kind === "line" && r.online) this.noteLive(env, r.sessions, now);
+		} else if (m.t === "agents") {
+			this.onAgents(env, m.states);
+		} else {
+			const r = env.agents.find((x) => x.agent.id === m.agent);
+			if (r?.agent.kind !== "line") return;
+			this.onSessions(env, r, r.agent.sessions(m.sessions));
 		}
-		this.d.log(`${f.key}: starting feed`);
-		f.lastLineAt = this.d.now();
-		f.exitedAt = null;
-		f.stopping = false;
-		f.feed = f.agent.start(env.host, name, { retainMs: () => this.settings.timeoutMinutes * 60_000 }, {
-			snapshot: (sessions) => this.onSnapshot(env, f, sessions),
-			heartbeat: () => this.onHeartbeat(env, f),
-			log: (msg) => this.d.log(`${f.key}: ${msg}`),
-			exit: (code) => this.onFeedExit(f, code),
-		});
 	}
 
-	private onSnapshot(env: Env, f: FeedState, sessions: AgentSession[]): void {
+	private onAgents(env: Env, states: Record<string, AgentState>): void {
+		const summary = env.agents.map((r) => `${r.agent.id}=${states[r.agent.id] ?? "?"}`).join(", ");
+		if (summary !== env.agentsNote) {
+			this.d.log(`${envKey(env)}: agents ${summary}`);
+			env.agentsNote = summary;
+		}
+		for (const r of env.agents) {
+			const s = states[r.agent.id];
+			if (!s) continue;
+			r.state = s;
+			if (r.agent.kind === "line" && s !== "up") r.online = false;
+			if (r.agent.kind === "stream") {
+				if (s === "up") this.openChannel(env, r);
+				else this.closeChannel(r);
+			}
+		}
+		this.update();
+	}
+
+	private onSessions(env: Env, r: AgentRun, sessions: AgentSession[]): void {
 		const now = this.d.now();
-		f.lastLineAt = now;
 		const counts: Record<string, number> = {};
 		for (const s of sessions) counts[s.state] = (counts[s.state] ?? 0) + 1;
-		this.d.log(`${f.key}: ${sessions.length} session(s) ${JSON.stringify(counts)}`);
-		f.sessions = sessions;
-		f.online = true;
+		this.d.log(`${r.key}: ${sessions.length} session(s) ${JSON.stringify(counts)}`);
+		r.sessions = sessions;
+		r.online = true;
 		this.noteLive(env, sessions, now);
 		this.update();
 	}
 
-	/** Feeds report on change only, so a session that stays working longer than X sends no snapshot:
-	 *  a heartbeat while the latest list has a live session counts as live too. */
-	private onHeartbeat(env: Env, f: FeedState): void {
-		const now = this.d.now();
-		f.lastLineAt = now;
-		this.noteLive(env, f.sessions, now);
+	private onWatcherExit(env: Env, w: Watcher, code: number | null): void {
+		if (env.watcher !== w) return;
+		env.watcher = undefined;
+		env.watcherExitedAt = w.stopping ? null : this.d.now();
+		env.agentsNote = undefined;
+		this.d.log(`${envKey(env)}: watcher ended (${code}${w.stopping ? ", idle stop" : ""})`);
+		// Without its watcher an environment is offline as a whole: channels go too and reopen once it reports again.
+		for (const r of env.agents) {
+			r.state = undefined;
+			if (r.agent.kind === "line") r.online = false;
+			this.closeChannel(r);
+		}
+		// Unexpected end (exec dropped, or we replaced a silent one): restart right after the backoff instead of
+		// waiting for the next round, so its keys show offline as briefly as possible.
+		if (!w.stopping && this.ready) setTimeout(() => void this.tick(), RESTART_BACKOFF_MS + 200).unref?.();
+		this.update();
 	}
 
-	/** A live session in any of the environment's feeds keeps all of them (and so the environment) up. */
+	/** Opens a stream agent's channel if its watcher reports it up and none is open (after a backoff if one ended). */
+	private openChannel(env: Env, r: AgentRun): void {
+		const agent = r.agent;
+		if (agent.kind !== "stream" || !env.watcher || r.state !== "up" || r.channel) return;
+		const now = this.d.now();
+		if (r.channelExitedAt !== null && now - r.channelExitedAt < channelBackoffMs(r)) return;
+		this.d.log(`${r.key}: opening channel`);
+		r.channelLastLineAt = now;
+		r.channelExitedAt = null;
+		r.channelStopping = false;
+		r.channelReported = false;
+		const ch: Channel = agent.open(env.host, env.info.name, { retainMs: () => this.settings.timeoutMinutes * 60_000 }, {
+			snapshot: (sessions) => {
+				if (r.channel !== ch) return;
+				r.channelLastLineAt = this.d.now();
+				r.channelReported = true;
+				r.channelFailures = 0;
+				this.onSessions(env, r, sessions);
+			},
+			heartbeat: () => {
+				if (r.channel !== ch) return;
+				r.channelLastLineAt = this.d.now();
+				this.noteLive(env, r.sessions, r.channelLastLineAt);
+			},
+			log: (msg) => this.d.log(`${r.key}: ${msg}`),
+			exit: (code) => this.onChannelExit(env, r, ch, code),
+		});
+		r.channel = ch;
+	}
+
+	private closeChannel(r: AgentRun): void {
+		if (!r.channel) return;
+		r.channelStopping = true;
+		r.channel.stop();
+	}
+
+	private onChannelExit(env: Env, r: AgentRun, ch: Channel, code: number | null): void {
+		if (r.channel !== ch) return;
+		r.channel = undefined;
+		r.online = false;
+		const stopping = !!r.channelStopping;
+		r.channelStopping = false;
+		r.channelExitedAt = stopping ? null : this.d.now();
+		if (!stopping) r.channelFailures = r.channelReported ? 1 : r.channelFailures + 1;
+		const retry = r.channelFailures > 1 ? `; ${r.channelFailures} in a row without sessions, next try in ${channelBackoffMs(r) / 1000} s` : "";
+		this.d.log(`${r.key}: channel ended (${code}${stopping ? ", closed" : ""})${stopping ? "" : retry}`);
+		if (stopping) {
+			this.openChannel(env, r); // up again while it was closing
+		} else if (env.watcher) {
+			// Ended on its own (e.g. its daemon went away): unknown until the watcher has checked again.
+			r.state = undefined;
+			env.watcher.proc.stdin.write(`probe ${r.agent.id}\n`);
+			if (this.ready) setTimeout(() => void this.tick(), channelBackoffMs(r) + 200).unref?.();
+		}
+		this.update();
+	}
+
+	/** A live session in any of the environment's agents keeps the environment watched. */
 	private noteLive(env: Env, sessions: AgentSession[], now: number): void {
 		if (sessions.some((s) => isLive(s.state))) env.life = { ...env.life, lastLiveAt: now };
-	}
-
-	private onFeedExit(f: FeedState, code: number | null): void {
-		f.feed = undefined;
-		f.online = false;
-		f.exitedAt = f.stopping ? null : this.d.now();
-		this.d.log(`${f.key}: feed ended (${code}${f.stopping ? ", idle stop" : ""})`);
-		// Unexpected end (exec dropped, or we replaced a silent one): restart right after the backoff instead
-		// of waiting for the next round, so its keys show offline as briefly as possible.
-		if (!f.stopping && this.ready) setTimeout(() => void this.tick(), RESTART_BACKOFF_MS + 200).unref?.();
-		f.stopping = false;
-		this.update();
 	}
 
 	// ── keys ───────────────────────────────────────────────────────────
@@ -519,10 +624,10 @@ export class Controller {
 		const online = new Set<string>();
 		const sessions: Session[] = [];
 		for (const env of this.envs.values()) {
-			for (const f of env.feeds) {
-				if (!f.online) continue;
-				online.add(f.key);
-				for (const s of f.sessions) sessions.push({ ...s, host: env.host.id, env: env.info.name, agent: f.agent.id });
+			for (const r of env.agents) {
+				if (!r.online) continue;
+				online.add(r.key);
+				for (const s of r.sessions) sessions.push({ ...s, host: env.host.id, env: env.info.name, agent: r.agent.id });
 			}
 		}
 		const ordered = orderSlots([...this.keys.values()]);

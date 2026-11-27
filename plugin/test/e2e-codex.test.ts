@@ -1,8 +1,9 @@
 // End to end with two agents in one sandbox: built plugin ↔ fake OpenDeck, fake sbx running the fake claude
-// and the fake codex (dev/fake/codex plays the app-server daemon behind `codex app-server proxy`).
-// Run `npm run build` first (npm test does).
+// and the fake codex (dev/fake/codex, dev/fake/codex-daemon). Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -38,6 +39,17 @@ function ourProxies(): number {
 }
 
 let od: FakeOpenDeck;
+let daemon: ChildProcess | undefined;
+
+async function daemonUp(): Promise<void> {
+	daemon = spawn(join(fake, "codex-daemon"), [], { env: { ...process.env, HOME: home }, stdio: ["ignore", "pipe", "inherit"] });
+	await once(daemon.stdout!, "data");
+}
+function daemonKill(): void {
+	daemon?.kill("SIGKILL");
+	daemon = undefined;
+}
+const count = (line: string) => logLines().filter((l) => l === line).length;
 
 before(async () => {
 	writeFileSync(agentsFile, JSON.stringify([{ id: "aaaa1111", sessionId: "aaaa1111-uuid", name: "task a", startedAt: 1000, state: "working", kind: "background", status: "idle", cwd: "/x" }]));
@@ -51,13 +63,16 @@ before(async () => {
 		DECK_FAKE_AGENTS: agentsFile,
 		DECK_FAKE_CODEX_THREADS: threadsFile,
 		DECK_FAKE_LOG: log,
-		DECK_FIFO: join(tmp, "deck-watch.fifo"),
+		DECK_FIFO: join(tmp, "claude-watch.fifo"),
+		DECK_POLL: "0.1",
+		DECK_CODEX_PING_MS: "300",
 	});
 	await od.start();
 	od.placeGrid(1, 4);
 });
 
 after(async () => {
+	daemonKill();
 	await od?.stop();
 	for (const l of logLines()) {
 		const m = /^konsole (\d+) /.exec(l);
@@ -65,10 +80,21 @@ after(async () => {
 	}
 });
 
-test("one sandbox, two agents: a Claude session and a Codex thread each get a key", async () => {
-	await od.waitFor(() => od.label("k00") === "working" && od.label("k01") === "working", 10_000, "both sessions");
+test("no Codex daemon yet: the watcher reports Codex down and the deck starts nothing for it", async () => {
+	await od.waitFor(() => od.label("k00") === "working", 10_000, "Claude session");
+	await od.waitFor(() => od.stderr.includes("agents claude=up, codex=down"), 5000, "agent states logged");
+	await new Promise((r) => setTimeout(r, 500));
+	assert.equal(od.label("k01"), "", "no Codex key");
+	assert.equal(logLines().filter((l) => l.startsWith("codex ")).length, 0, "no codex process at all: no daemon start, no probe, no proxy");
+});
+
+test("a Codex session starts the daemon: the watcher reports it up, a channel opens, its thread gets a key", async () => {
+	await daemonUp();
+	await od.waitFor(() => od.label("k01") === "working", 5000, "Codex thread");
 	assert.equal(od.label("k02"), "");
-	assert.ok(logLines().some((l) => l === "codex app-server proxy"), "codex feed runs through the proxy");
+	assert.equal(count("codex app-server daemon version"), 1);
+	assert.equal(count("codex app-server proxy"), 1, "one channel");
+	assert.equal(count("codex app-server daemon start"), 0);
 });
 
 test("a Codex approval shows as blocked within a second", async () => {
@@ -93,6 +119,23 @@ test("a finished thread the daemon unloads stays on its key as done", async () =
 	await new Promise((r) => setTimeout(r, 1000));
 	assert.equal(od.label("k01"), "done", "kept for X, like a finished Claude session");
 	assert.equal(od.label("k00"), "working", "Claude key untouched");
+});
+
+test("daemon killed: the next ping ends the channel, the key goes offline, the watcher finds the socket dead (no retry loop), and a new daemon reopens it", async () => {
+	const downs = () => od.stderr.split("agents claude=up, codex=down").length;
+	const before = downs();
+	daemonKill();
+	await od.waitFor(() => od.label("k01") === "offline", 5000, "Codex key offline");
+	await od.waitFor(() => downs() > before, 5000, "watcher probed again: down");
+	assert.equal(count("codex app-server daemon version"), 2, "one probe at the start, one after the channel ended");
+	const proxies = count("codex app-server proxy");
+	await new Promise((r) => setTimeout(r, 1500));
+	assert.equal(count("codex app-server proxy"), proxies, "no proxy started against a dead socket");
+	assert.equal(od.label("k00"), "working", "Claude key untouched");
+	setThreads({ type: "active", activeFlags: [] });
+	await daemonUp();
+	await od.waitFor(() => od.label("k01") === "working", 5000, "Codex key back on the same key");
+	assert.equal(count("codex app-server daemon start"), 0, "the deck never started a daemon");
 });
 
 test("killing the plugin (SIGKILL) also ends the Codex proxy", async () => {

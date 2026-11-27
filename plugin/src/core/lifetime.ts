@@ -1,11 +1,12 @@
 // Environment lifetime: when the deck watches an environment (spec: "Sandbox lifetime").
-// The deck's feeds are clients of the environment, and a sandbox only sleeps once it has no clients.
-//   1. Never wake an environment: only start feeds in one its host just reported running.
+// The deck's execs (its watcher, and channels) are clients of the environment, and a sandbox only sleeps once
+// it has no clients.
+//   1. Never wake an environment: only start a watcher in one its host just reported running.
 //   2. Watch every running environment that something else holds too: watching it then costs nothing.
 //   3. Be the reason an environment stays up only while one of its sessions is live (working/blocked)
 //      and for X after that. Background sessions are not clients: if everyone left while an agent
-//      works, the feeds are what keeps it alive.
-// One decision per environment; all of its feeds start and stop together.
+//      works, the deck's execs are what keeps it alive.
+// One decision per environment; its execs start and stop together.
 
 /** One environment as its host adapter lists it. */
 export interface EnvInfo {
@@ -16,9 +17,9 @@ export interface EnvInfo {
 }
 
 export interface EnvLife {
-	/** Last time a feed saw a live session, or when the feeds started (epoch ms). */
+	/** Last time a live session was seen, or when watching started (epoch ms). */
 	lastLiveAt: number;
-	/** When we stopped the feeds for idleness; null if we didn't. */
+	/** When we stopped watching for idleness; null if we didn't. */
 	idleStoppedAt: number | null;
 	/** Seen running well after an idle stop with no other client: this environment doesn't sleep (e.g. a
 	 *  detached sandbox). Idle stops are off until it has been seen stopped. */
@@ -40,8 +41,8 @@ export interface LifetimeConfig {
 export type Clients = number | null;
 
 export interface Decision {
-	/** watch: feeds should run (start the missing ones). idle: no feed should run (stop them).
-	 *  hold: not running: start nothing (an exec would wake it), stop nothing (feeds end with it, and a
+	/** watch: the watcher should run (start it if missing). idle: nothing should run (stop it all).
+	 *  hold: not running: start nothing (an exec would wake it), stop nothing (execs end with it, and a
 	 *  status that flickers to stopped must not blind the deck). ask: call again with `clients`. */
 	action: "watch" | "idle" | "hold" | "ask";
 	life: EnvLife;
@@ -50,7 +51,7 @@ export interface Decision {
 }
 
 /**
- * @param ours    the deck's own feeds running in this environment (each is one client)
+ * @param ours    the deck's own execs running in this environment (each is one client)
  * @param clients undefined: not asked yet; the result is "ask" if the decision needs it
  */
 export function decide(env: EnvInfo, life: EnvLife, now: number, ours: number, clients: Clients | undefined, cfg: LifetimeConfig): Decision {
@@ -69,7 +70,7 @@ export function decide(env: EnvInfo, life: EnvLife, now: number, ours: number, c
 		return { action: "idle", life: { ...life, idleStoppedAt: now }, note: `idle stop: no other client (${clients} = ours)` };
 	}
 
-	// No feed running. Not idle-stopped by us: first sight, or a feed ended on its own (backoff is per feed).
+	// Nothing running. Not idle-stopped by us: first sight, or the watcher ended on its own (the controller backs off).
 	const restart = { lastLiveAt: now, idleStoppedAt: null };
 	if (life.idleStoppedAt === null) return watch(undefined, restart);
 	if (env.lastUsedAt > life.idleStoppedAt) return watch("re-armed: used since the idle stop", restart);

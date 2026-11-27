@@ -18,12 +18,14 @@ const actionUUID = pluginId + ACTION_SUFFIX;
 
 // Composition root: one UI, the hosts, the agents. Each is replaceable on its own.
 const hosts = [new SbxHost(process.env.DECK_SBX ?? "sbx")];
+const script = (name: string) => readFileSync(join(root, "scripts", name), "utf8");
 const agents = [
-	new ClaudeAgent({
-		watcher: readFileSync(join(root, "scripts/deck-watch.sh"), "utf8"),
-		installHooks: readFileSync(join(root, "scripts/install-hooks.sh"), "utf8"),
+	new ClaudeAgent(script("claude.sh")),
+	new CodexAgent({
+		fragment: script("codex.sh"),
+		clientVersion: (JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")) as { Version?: string }).Version ?? "0",
+		pingMs: Number(process.env.DECK_CODEX_PING_MS) || undefined,
 	}),
-	new CodexAgent({ clientVersion: (JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")) as { Version?: string }).Version ?? "0" }),
 ];
 const ui = new Plasma6Ui({ konsole: process.env.DECK_KONSOLE ?? "konsole", qdbus: process.env.DECK_QDBUS ?? "qdbus6" });
 
@@ -48,6 +50,7 @@ const controller = new Controller({
 	},
 	hosts,
 	agents,
+	watcher: script("env.sh"),
 	ui,
 });
 

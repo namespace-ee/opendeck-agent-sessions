@@ -24,18 +24,16 @@ panel was added.
 
 ## What happens
 
-Within seconds the plugin finds your running sandboxes (`sbx ls`). In each one it checks which agents
-are installed (one `sbx exec`, again after the sandbox restarts) and starts a feed per agent:
-- **Claude Code:** installs nothing. It starts one watcher (`sbx exec -i <sandbox> bash -c …`) that
-  watches the files under `/home/agent/.claude` that `claude agents` reads, and reads that list only
-  when one of them changes in a way that matters. This needs Node in the sandbox. Without Node, it
-  reads the list every 3 minutes. Background sessions (`claude --bg`) get keys. Earlier versions
-  installed nudge hooks (tagged `DECK_HOOK`) into `settings.json`; the plugin now removes them and
-  keeps everything else.
-- **Codex:** installs nothing. It starts the Codex daemon if no Codex session has yet and follows it
-  through `sbx exec -i <sandbox> sh -c '… codex app-server proxy'`. Every interactive Codex session
-  lives in that daemon, so every one gets a key: start `codex` in the sandbox and close the terminal
-  whenever you like; the session keeps running.
+Within seconds the plugin finds your running sandboxes (`sbx ls`). In each one it starts one watcher
+(`sbx exec -i <sandbox> bash -c …`) that reports which agents are there and follows them. It installs and
+starts nothing:
+- **Claude Code:** the watcher watches the files under `/home/agent/.claude` that `claude agents` reads,
+  and reads that list only when one of them changes in a way that matters. This needs Node in the
+  sandbox. Without Node, it reads the list every 3 minutes. Background sessions (`claude --bg`) get keys.
+- **Codex:** every interactive Codex session lives in Codex's own daemon, which `codex` starts. Once the
+  watcher sees it answer, the plugin follows it through a second exec, `codex app-server proxy`, so every
+  session gets a key: start `codex` in the sandbox and close the terminal whenever you like; the session
+  keeps running. Until the first `codex` in a sandbox, the log says `codex=down`.
 
 Each session that is working or blocked gets a key. A session that is already done, failed or stopped
 when first seen gets no key (its finish time is unknown); it gets one if it works again. A session keeps
@@ -47,16 +45,19 @@ red = failed, dark red = stopped, grey = offline.
 
 ## Sandbox lifetime
 
-A sandbox stops about 30 s after its last `sbx exec` ends, and the plugin's feeds are execs too. So the
+A sandbox stops about 30 s after its last `sbx exec` ends, and the plugin's watcher is an exec too (and the
+Codex proxy, while Codex is up). So the
 plugin decides, per sandbox and every list round, whether to keep watching it:
 
-- **Never wakes a sandbox.** Feeds start only in a sandbox `sbx ls` just reported running.
+- **Never wakes a sandbox.** The watcher starts only in a sandbox `sbx ls` just reported running.
 - **Watches every sandbox that is up anyway.** If anything else holds it (an attach window, a shell),
-  the feeds stay, however long nothing works: stopping them would only blind the deck.
-- **Holds a sandbox only while it matters.** It stops a sandbox's feeds only when, for X, none of its
-  sessions was working or blocked, and `sbx inspect <sandbox> --json` shows the feeds as the only
-  sessions. The sandbox then sleeps and its keys go offline. While an agent works the feeds stay, even
-  with every window closed: background sessions don't hold a sandbox, the feeds do.
+  the watcher stays, however long nothing works: stopping it would only blind the deck.
+- **Holds a sandbox only while it matters.** It stops a sandbox's watcher (and Codex proxy) only when,
+  for X, none of its sessions was working or blocked, and `sbx inspect <sandbox> --json` shows them as
+  the only sessions. The sandbox then sleeps and its keys go offline. While an agent works they stay,
+  even with every window closed: background sessions don't hold a sandbox, the plugin's execs do.
+- **Never retries the Codex proxy on its own.** When it ends (the daemon was killed or restarted), the
+  watcher checks the daemon again, and the proxy is reopened only once it answers.
 - If the client count can't be read, it keeps watching.
 - After such a stop, it watches again as soon as someone attaches, or `last_used_at` moves (an exec
   that came and went, e.g. `claude --bg` dispatched from a terminal). If the sandbox is still running
@@ -98,8 +99,6 @@ start OpenDeck.
 ## Logs and removal
 
 Log: `~/.local/share/opendeck/logs/plugins/dev.opendeck-agent-sessions.sdPlugin.log` (start, sandbox
-list, agents found per sandbox, hooks, feeds as `sbx/<sandbox>/<agent>`, session counts, errors).
+list, agent states per sandbox, sessions as `sbx/<sandbox>/<agent>`, session counts, errors).
 
-The plugin leaves nothing in the sandboxes. Hooks an earlier version installed are removed the next
-time the plugin connects; to remove them by hand:
-`sbx exec -i <sandbox> bash -c "$(cat watcher/install-hooks.sh)" install-hooks uninstall`.
+The plugin leaves nothing in the sandboxes.

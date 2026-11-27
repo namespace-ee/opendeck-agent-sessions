@@ -23,12 +23,29 @@ Since 0.157, every interactive Codex session runs in a shared **app-server daemo
 | 8 | Unload | An idle thread with no subscriber is unloaded **60 s** after its last client left (`notLoaded`, then `thread/closed`). Seen four times, always 60 s. |
 | 9 | Detach keys | Closing the window is safe. Ctrl+C during a turn opens *Cancel task* (highlighted) / *Run in background*: Ctrl+C then Enter cancels. |
 | 10 | Transport | The control socket speaks **WebSocket** (HTTP upgrade, then one JSON-RPC message per text frame). `codex app-server proxy` relays its raw bytes over stdio, so the client does the upgrade and the framing. Plain JSON lines get no answer. Upgrade plus `initialize` takes about 250 ms. |
-| 11 | Daemon down | `proxy` exits 1 at once. `codex app-server daemon start` takes about 0.35 s and is idempotent (`alreadyRunning`). |
-| 12 | Cost | Daemon about 115 MB RSS idle, plus a self-update process (`pid-update-loop`) of about 61 MB. Proxy about 21 MB. Finished threads are unloaded, so they don't accumulate memory. |
+| 11 | Daemon down | `proxy` exits 1 at once (~0.2 s, "failed to connect to socket"). The deck waits for the daemon rather than starting it: see *Daemon lifecycle* below. |
+| 12 | Cost | Daemon about 115 MB RSS idle (228 MB after 20 h), plus a self-update process (`pid-update-loop`) of about 61 MB. Proxy about 21 MB. Finished threads are unloaded, so they don't accumulate memory. |
 | 13 | Through `sbx exec` from the host | Upgrade `101`. Connect, `initialize` and two calls take about 1.05 s end to end. |
 | 14 | Orphans | SIGKILL of the host-side `sbx exec` makes the in-sandbox proxy exit. |
 | 15 | Failure | An unknown model gives `systemError`, an `error` notification, and `turn/completed` with `status:"failed"` (`codexErrorInfo:"modelNotFound"`). |
 | 16 | `sbx` | Codex is a built-in `sbx` agent, but sandboxes made with `sbx create shell` report `agent: shell` whatever is installed, so the plugin detects installed CLIs instead. |
+
+## Daemon lifecycle (2026-11-27)
+
+Measured against Codex CLI 0.172.0 in a throwaway `CODEX_HOME`, for the environment watcher's Codex probe
+(`watcher/codex.sh`). Scripts: `docs/experiments/codex/daemon-lifecycle.sh`.
+
+| # | Question | Answer |
+|---|---|---|
+| L1 | Does `codex` start the daemon? | **Yes**, `daemon_auto_start` (stable, on): a TUI started with no socket, and one started with a dead socket, both brought a daemon up. So no daemon means no interactive session. |
+| L2 | What is the socket? | `app-server-control/app-server-control.sock` in `CODEX_HOME` is a **symlink** to `/tmp/codex-daemon-<uid>/<hash>`. `[ -S ]` follows it, so a wiped `/tmp` leaves a dangling link that tests false. |
+| L3 | Clean stop (`daemon stop`) | Removes the link and the socket. `proxy` then exits 1. |
+| L4 | Killed (`kill -9`, as when a sandbox stops) | Link and socket **stay**, nothing listens: `proxy` and `daemon version` exit 1 at once ("Connection refused"). A socket that exists is no proof of a daemon. |
+| L5 | Restart (`daemon restart`) | The socket is gone for ~250 ms, then recreated, sometimes with the same inode and mtime second. A changed identity is a cheap hint of a new daemon, not a reliable one. |
+| L6 | Probe cost | `codex app-server daemon version`: 0.27 s, 0.28 s CPU when up; 0.21 s when down. Exit 0 = running. |
+| L7 | `daemon start` in a fresh home | 3.4 s: it first *installs* the daemon package (`Installing daemon from CLI version …` into `packages/app-server-daemon`). The deck no longer runs it (spec: install nothing). |
+| L8 | Does an idle daemon exit? | No: one ran 20 h with no client. |
+| L9 | Does a connected `proxy` notice its daemon going away? | **No**, for `kill -9`, `daemon stop` and `daemon restart` alike: no close frame, no exit, for as long as the client stays quiet (10 s checked). It exits 1 on the client's next write. So the channel pings every 15 s; without that, a daemon restart (e.g. its self-update) left it silently blind until its next 180 s refresh. |
 
 ## Thread fields used
 

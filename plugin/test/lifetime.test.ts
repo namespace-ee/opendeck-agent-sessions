@@ -15,7 +15,7 @@ test("first sight of a running environment: watch; a stopped one: never (exec wo
 	assert.equal(act(stopped, life({ idleStoppedAt: 5 }), 0, 0, 3, cfg), "hold", "not even with clients");
 });
 
-test("listed stopped while our feeds still run: hold, don't stop them (they end with it; the status can flicker)", () => {
+test("listed stopped while our execs still run: hold, don't stop them (they end with it; the status can flicker)", () => {
 	assert.equal(act(stopped, life(), 5000, 2, undefined, cfg), "hold");
 });
 
@@ -33,7 +33,7 @@ test("X passed, others hold it too: keep watching (stopping lets nothing sleep)"
 	assert.match(d.note ?? "", /2 other client/);
 });
 
-test("X passed, only our feeds hold it: idle stop, so it can sleep", () => {
+test("X passed, only our execs hold it: idle stop, so it can sleep", () => {
 	const d = decide(running(), life(), 1000, 2, 2, cfg);
 	assert.equal(d.action, "idle");
 	assert.equal(d.life.idleStoppedAt, 1000);
@@ -78,6 +78,6 @@ test("seen stopped: forgets the idle stop, so starting it again means watching i
 	assert.equal(act(running(0), l, 3000, 0, undefined, cfg), "watch");
 });
 
-test("a feed that ended on its own (not idle-stopped): watch again (backoff is per feed)", () => {
+test("the watcher ended on its own (not idle-stopped): watch again (the controller backs off)", () => {
 	assert.equal(act(running(), life({ idleStoppedAt: null }), 50, 0, undefined, cfg), "watch");
 });

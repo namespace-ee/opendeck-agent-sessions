@@ -1,6 +1,6 @@
-// Codex agent. Feed: `codex app-server proxy` relays the daemon's control socket over stdio; the socket speaks
-// WebSocket carrying JSON-RPC. The feed reads loaded threads, then follows the broadcast status notifications.
-// No setup: nothing is installed in the environment. Attach: `codex resume <id> --remote unix://`
+// Codex agent: a stream agent. watcher/codex.sh reports it up while its daemon answers; the channel is then
+// `codex app-server proxy`, which relays the daemon's socket (WebSocket, JSON-RPC) over stdio. The channel reads
+// loaded threads, then follows the broadcast status notifications. Attach: `codex resume <id> --remote unix://`
 // (reloads an unloaded thread; closing the window leaves the thread running).
 import { randomBytes } from "node:crypto";
 import { CodexModel, type ThreadInfo } from "../core/codex.ts";
@@ -8,31 +8,34 @@ import { RpcClient } from "../core/jsonrpc.ts";
 import { OP, WsDecoder, encodeFrame, upgradeRequest } from "../core/wsframe.ts";
 import type { HostAdapter } from "../hosts/host.ts";
 import type { Proc } from "../sys/proc.ts";
-import type { AgentAdapter, Feed, FeedOptions, FeedSink } from "./agent.ts";
-
-/** Starts the daemon if no TUI has yet (idempotent, ~0.35 s), then relays its socket. */
-const PROXY_CMD = "codex app-server daemon start >/dev/null 2>&1; exec codex app-server proxy";
+import type { Channel, ChannelOptions, ChannelSink, StreamAgent } from "./agent.ts";
 
 export interface CodexOptions {
+	/** watcher/codex.sh */
+	fragment: string;
 	/** clientInfo.version sent at initialize. */
 	clientVersion: string;
-	/** Re-list loaded threads and send a heartbeat this often (default 180 s, the deck's feed refresh). */
+	/** Re-list loaded threads and send a heartbeat this often (default 180 s). */
 	refreshMs?: number;
+	/** Ping this often (default 15 s): the proxy notices a dead daemon only when we write. */
+	pingMs?: number;
 }
 
-export class CodexAgent implements AgentAdapter {
+export class CodexAgent implements StreamAgent {
 	readonly id = "codex";
-	readonly detectCmd = "command -v codex";
+	readonly kind = "stream";
+	readonly fragment: string;
 	readonly heartbeatMs: number;
 	private readonly opts: CodexOptions;
 
 	constructor(opts: CodexOptions) {
 		this.opts = opts;
+		this.fragment = opts.fragment;
 		this.heartbeatMs = opts.refreshMs ?? 180_000;
 	}
 
-	start(host: HostAdapter, env: string, opts: FeedOptions, sink: FeedSink): Feed {
-		return new CodexFeed(host.spawn(env, ["sh", "-c", PROXY_CMD]), sink, opts, this.opts, this.heartbeatMs);
+	open(host: HostAdapter, env: string, opts: ChannelOptions, sink: ChannelSink): Channel {
+		return new CodexChannel(host.spawn(env, ["codex", "app-server", "proxy"]), sink, opts, this.opts, this.heartbeatMs);
 	}
 
 	attachArgv(id: string): string[] {
@@ -40,21 +43,22 @@ export class CodexAgent implements AgentAdapter {
 	}
 }
 
-class CodexFeed implements Feed {
+class CodexChannel implements Channel {
 	private readonly dec = new WsDecoder();
 	private readonly rpc: RpcClient;
 	private readonly model: CodexModel;
 	private timer: ReturnType<typeof setInterval> | undefined;
+	private pinger: ReturnType<typeof setInterval> | undefined;
 	private last = "";
 	private refreshing = false;
 	private ended = false;
 	private readonly p: Proc;
-	private readonly sink: FeedSink;
+	private readonly sink: ChannelSink;
 	private readonly cfg: CodexOptions;
 
 	private readonly heartbeatMs: number;
 
-	constructor(p: Proc, sink: FeedSink, opts: FeedOptions, cfg: CodexOptions, heartbeatMs: number) {
+	constructor(p: Proc, sink: ChannelSink, opts: ChannelOptions, cfg: CodexOptions, heartbeatMs: number) {
 		this.heartbeatMs = heartbeatMs;
 		this.p = p;
 		this.sink = sink;
@@ -64,16 +68,21 @@ class CodexFeed implements Feed {
 		p.stdout.on("data", (d: Buffer) => this.onData(d));
 		p.onExit((code) => {
 			this.ended = true;
-			if (this.timer) clearInterval(this.timer);
-			this.rpc.failAll("feed ended");
+			this.clearTimers();
+			this.rpc.failAll("channel ended");
 			sink.exit(code);
 		});
 		p.stdin.write(upgradeRequest(randomBytes(16).toString("base64")));
 	}
 
 	stop(): void {
-		if (this.timer) clearInterval(this.timer);
+		this.clearTimers();
 		this.p.stop(); // the proxy reads EOF and exits
+	}
+
+	private clearTimers(): void {
+		if (this.timer) clearInterval(this.timer);
+		if (this.pinger) clearInterval(this.pinger);
 	}
 
 	private write(op: number, payload: Buffer): void {
@@ -82,8 +91,11 @@ class CodexFeed implements Feed {
 
 	private onData(d: Buffer): void {
 		for (const ev of this.dec.push(d)) {
-			if (ev.t === "open") void this.boot();
-			else if (ev.t === "text") this.onText(ev.data);
+			if (ev.t === "open") {
+				this.pinger = setInterval(() => this.write(OP.ping, Buffer.alloc(0)), this.cfg.pingMs ?? 15_000);
+				this.pinger.unref?.();
+				void this.boot();
+			} else if (ev.t === "text") this.onText(ev.data);
 			else if (ev.t === "ping") this.write(OP.pong, ev.data);
 			else if (ev.t === "close") this.fail("daemon closed the connection");
 			else if (ev.t === "error") this.fail(ev.msg);

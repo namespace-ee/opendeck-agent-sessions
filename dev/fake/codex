@@ -1,20 +1,39 @@
 #!/usr/bin/env node
 // Fake codex for tests. Records every call to $DECK_FAKE_LOG.
-//   codex app-server daemon start   → ok
-//   codex app-server proxy          → plays the daemon behind the proxy: WebSocket over stdio, JSON-RPC.
+// "Daemon up" = dev/fake/codex-daemon listens on the control socket.
+//   codex app-server daemon version → exit 0 if the daemon is up, else 1
+//   codex app-server proxy          → exit 1 if the daemon is down; else plays the daemon: WebSocket over stdio,
+//                                     JSON-RPC. Like the real one, it notices the daemon gone only on the next write.
 //                                     Threads come from the JSON file $DECK_FAKE_CODEX_THREADS (array of Thread
 //                                     objects with `status`); edits to it are broadcast like the real daemon does
 //                                     (thread/started, thread/status/changed, thread/closed). No file: no threads.
 //   anything else (e.g. resume)     → recorded, exit 0
 "use strict";
 const fs = require("node:fs");
+const net = require("node:net");
+const path = require("node:path");
 const args = process.argv.slice(2);
 try { fs.appendFileSync(process.env.DECK_FAKE_LOG || "/dev/null", `codex ${args.join(" ")}\n`); } catch {}
 
-if (args[0] !== "app-server" || args[1] !== "proxy") {
-	if (args[0] === "app-server" && args[1] === "daemon") console.log('{"status":"alreadyRunning"}');
-	process.exit(0);
-}
+const sock = path.join(process.env.CODEX_HOME || path.join(process.env.HOME || "", ".codex"), "app-server-control/app-server-control.sock");
+const isProxy = args[0] === "app-server" && args[1] === "proxy";
+if (!isProxy && !(args[0] === "app-server" && args[1] === "daemon" && args[2] === "version")) process.exit(0);
+
+const daemon = net.connect(sock);
+daemon.on("error", (e) => {
+	process.stderr.write(`Error: failed to connect to socket at ${sock}\n\nCaused by:\n    ${e.message}\n`);
+	process.exit(1);
+});
+daemon.on("connect", () => {
+	if (!isProxy) {
+		console.log(`{"status":"running","socketPath":"${sock}"}`);
+		process.exit(0);
+	}
+	daemon.on("close", () => process.stdin.prependListener("data", () => process.exit(1)));
+	serve();
+});
+
+function serve() {
 
 const file = process.env.DECK_FAKE_CODEX_THREADS;
 const read = () => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return []; } };
@@ -81,3 +100,4 @@ setInterval(() => {
 	}
 	for (const id of before.keys()) { notify("thread/status/changed", { threadId: id, status: { type: "notLoaded" } }); notify("thread/closed", { threadId: id }); }
 }, 100).unref?.();
+}

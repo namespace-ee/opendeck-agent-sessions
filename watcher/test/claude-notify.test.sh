@@ -1,7 +1,7 @@
 #!/bin/bash
 # The watcher reads `claude agents` when, and only when, a file it is built from changes in a way that
 # matters. A throwaway CLAUDE_CONFIG_DIR stands in for ~/.claude; a counting fake claude for claude.
-# Needs node. Usage: watcher/test/notify.test.sh
+# Needs node. Usage: watcher/test/claude-notify.test.sh
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 command -v node >/dev/null || { echo "notify: SKIP (no node)"; exit 0; }
@@ -28,7 +28,7 @@ mkdir "$C/jobs/j1"; put "$C/jobs/j1/state.json" '{"state":"working","tokens":1,"
 put "$C/daemon/roster.json" '{"workers":{"j1":{}},"updatedAt":1}'
 
 mkfifo "$T/stdin"; sleep 3600 > "$T/stdin" & SP=$! # the plugin's pipe; killing SP = plugin gone
-PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 bash -c "$(cat "$HERE/deck-watch.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
+PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash -c "$(cat "$HERE/claude.sh" "$HERE/env.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
 for _ in $(seq 50); do [ "$(snaps)" -ge 1 ] && break; sleep 0.1; done
 settle
 check "first snapshot at start" "$(snaps)" 1
@@ -82,10 +82,23 @@ WP=""
 # Starts before ~/.claude exists (fresh sandbox): picks it up when it appears.
 rm -rf "$C"; : > "$CALLS"; : > "$OUT"; agents working busy
 sleep 3600 > "$T/stdin" & SP=$!
-PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 bash -c "$(cat "$HERE/deck-watch.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
+PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash -c "$(cat "$HERE/claude.sh" "$HERE/env.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
 settle
 mkdir -p "$C/sessions"; settle
 put "$C/sessions/100.json" '{"kind":"bg","status":"busy"}'; settle
 check "config dir created later: still notified" "$(calls)" 2
+
+# Uninstalled, then installed again (or installed after the watcher started): its sessions are reported again.
+# A watcher with only the fake claude to find (HOME has no ~/.local/bin/claude, PATH no other claude).
+kill "$SP" 2>/dev/null; for _ in $(seq 30); do kill -0 "$WP" 2>/dev/null || break; sleep 0.1; done
+: > "$OUT"; sleep 3600 > "$T/stdin" & SP=$!
+HOME=$T PATH="$T/bin:/usr/bin:/bin" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash -c "$(cat "$HERE/claude.sh" "$HERE/env.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
+settle
+mv "$T/bin/claude" "$T/claude.off"; sleep 2.5
+check "claude gone: absent" "$(grep '"t":"agents"' "$OUT" | tail -1)" '{"t":"agents","states":{"claude":"absent"}}'
+snaps_before=$(snaps)
+mv "$T/claude.off" "$T/bin/claude"; sleep 2.5
+check "claude back: up" "$(grep '"t":"agents"' "$OUT" | tail -1)" '{"t":"agents","states":{"claude":"up"}}'
+check "claude back: its unchanged sessions reported again" "$(( $(snaps) - snaps_before ))" 1
 
 [ $fail = 0 ] && echo "notify: pass" || { echo "notify: FAIL"; exit 1; }

@@ -1,7 +1,7 @@
 #!/bin/bash
-# End-to-end check inside a sandbox: one real bg session -> watcher output, then its removal.
-# No hooks: every change has to reach the watcher through its file notifier (refresh is 600 s).
-# Usage (from a trusted workspace dir): watcher/test/e2e-local.sh
+# Claude watcher end to end: one real bg session -> watcher output, then its removal.
+# Every change has to reach the watcher through its file notifier (refresh is 600 s).
+# Usage (from a trusted workspace dir): watcher/test/claude-e2e-local.sh
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); OUT=$T/watch.out
@@ -10,7 +10,7 @@ cleanup() { [ -n "${WP:-}" ] && kill "$WP" 2>/dev/null; [ -n "${ID:-}" ] && { cl
 trap cleanup EXIT
 command -v node >/dev/null || { echo "e2e: SKIP (no node: the watcher would only refresh)"; exit 0; }
 
-bash -c "$(cat "$HERE/deck-watch.sh")" > "$OUT" 2>&1 < <(sleep 3600) & WP=$! # stdin must stay open: EOF = plugin gone
+DECK_AGENTS=claude bash -c "$(cat "$HERE/claude.sh" "$HERE/env.sh")" > "$OUT" 2>&1 < <(sleep 3600) & WP=$! # stdin must stay open: EOF = plugin gone
 sleep 1
 cd "${DECK_E2E_CWD:-/mnt/sandbox}" # claude --bg needs a trusted workspace
 ID=$(claude --bg --model haiku -n deck-e2e "Reply with the single word ok." | head -1 | awk '{print $3}')

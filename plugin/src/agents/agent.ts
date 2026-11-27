@@ -1,45 +1,50 @@
-// Agent adapters: what runs the sessions. An agent reports its sessions in one environment of a host,
-// reaching that environment only through the HostAdapter interface. Agents know nothing about keys or windows.
+// Agent adapters: what runs the sessions. Every agent has a part in the environment watcher (watcher/<id>.sh),
+// which says whether it is up. A line agent's sessions come through that watcher; a stream agent opens a
+// channel of its own while it is up. Agents reach an environment only through the HostAdapter interface and
+// know nothing about keys or windows.
 import type { AgentSession } from "../core/types.ts";
 import type { HostAdapter } from "../hosts/host.ts";
 
-export interface SetupResult {
-	ok: boolean;
-	changed?: boolean;
-	error?: string;
-}
-
-/** Where a feed reports to. */
-export interface FeedSink {
+/** Where a channel reports to. */
+export interface ChannelSink {
 	/** The agent's full current session list in this environment. */
 	snapshot(sessions: AgentSession[]): void;
-	/** Proof of life: at least every `heartbeatMs` of the feed's agent while the feed is healthy. */
+	/** Proof of life: at least every `heartbeatMs` of the agent while the channel is healthy. */
 	heartbeat(): void;
-	/** Something worth a line in the plugin log (e.g. an error the watcher printed). */
 	log(msg: string): void;
-	/** The feed ended. Called once. */
+	/** The channel ended. Called once. */
 	exit(code: number | null): void;
 }
 
-/** How long a feed keeps sessions its agent has already forgotten (Codex unloads finished threads): the deck's X. */
-export interface FeedOptions {
+/** How long a channel keeps sessions its agent has already forgotten (Codex unloads finished threads): the deck's X. */
+export interface ChannelOptions {
 	retainMs(): number;
 }
 
-export interface Feed {
+export interface Channel {
 	stop(): void;
 }
 
-export interface AgentAdapter {
+interface AgentBase {
 	readonly id: string;
-	/** Shell test that succeeds when the agent is installed in an environment (e.g. `command -v claude`). */
-	readonly detectCmd: string;
-	/** Longest gap between a healthy feed's heartbeats. The one source of this number: the adapter makes its feed
-	 *  keep to it, and the controller replaces a feed silent for 2 × this + 30 s. */
-	readonly heartbeatMs: number;
-	/** One-off, best-effort setup in an environment. The feed works without it. */
-	setup?(host: HostAdapter, env: string): Promise<SetupResult>;
-	start(host: HostAdapter, env: string, opts: FeedOptions, sink: FeedSink): Feed;
+	/** watcher/<id>.sh: defines `<id>_probe` and the agent's other hooks into the environment watcher. */
+	readonly fragment: string;
 	/** Command that attaches a terminal to one session, run in the environment. */
 	attachArgv(id: string): string[];
 }
+
+/** Its sessions come in the environment watcher's `snap` lines. */
+export interface LineAgent extends AgentBase {
+	readonly kind: "line";
+	sessions(raw: unknown): AgentSession[];
+}
+
+/** Has a channel of its own, opened while the environment watcher reports it up. */
+export interface StreamAgent extends AgentBase {
+	readonly kind: "stream";
+	/** Longest gap between a healthy channel's heartbeats; one silent for 2 × this + 30 s is closed. */
+	readonly heartbeatMs: number;
+	open(host: HostAdapter, env: string, opts: ChannelOptions, sink: ChannelSink): Channel;
+}
+
+export type AgentAdapter = LineAgent | StreamAgent;

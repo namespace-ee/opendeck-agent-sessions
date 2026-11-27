@@ -1,66 +1,79 @@
 // Controller rules with fake host/agent/UI adapters and a fake clock (spec: "Sandbox lifetime", heartbeat;
-// architecture: feeds per host/env/agent, attach = UI ∘ host ∘ agent).
+// architecture: one environment watcher per environment, a channel per stream agent while it is up).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { PassThrough, Writable } from "node:stream";
 import { Controller, type Deps, type Persisted } from "../src/controller.ts";
-import type { AgentAdapter, FeedSink } from "../src/agents/agent.ts";
+import type { AgentAdapter, ChannelSink } from "../src/agents/agent.ts";
 import type { HostAdapter } from "../src/hosts/host.ts";
 import type { UiAdapter } from "../src/ui/ui.ts";
 import type { AgentSession, SessionState } from "../src/core/types.ts";
+import type { Proc } from "../src/sys/proc.ts";
 
 const MIN = 60_000;
 
-interface FakeFeed { agent: string; env: string; sink: FeedSink; alive: boolean; silent: boolean; onExit: (c: number | null) => void }
+interface FakeWatcher { env: string; argv: string[]; stdout: PassThrough; stdin: string[]; alive: boolean; silent: boolean; exit: (c: number | null) => void }
+interface FakeChannel { agent: string; env: string; sink: ChannelSink; alive: boolean; silent: boolean; exit: (c: number | null) => void }
 
-function setup(
-	status = "running",
-	opts: { agents?: string[]; present?: string[]; idleStop?: boolean; heartbeatMs?: number; noClients?: boolean } = {},
-) {
-	let present = opts.present ?? opts.agents ?? ["claude"];
-	const detections: string[] = [];
+const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
+
+/** Agents: "claude" is a line agent, "codex" a stream agent (as the real ones). */
+function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean; heartbeatMs?: number; watcherRefreshMs?: number; noClients?: boolean; slowStop?: boolean } = {}) {
+	const ids = opts.agents ?? ["claude"];
 	let now = 1_000_000;
 	let lastUsed = now;
 	let sbStatus = status;
-	let others = 0; // clients besides our feeds (attach windows, shells)
+	let others = 0; // clients besides ours (attach windows, shells)
 	let clientsUnknown = false;
 	const clientCalls: number[] = [];
-	const started: string[] = [];
-	const stopped: string[] = [];
-	const watchers: FakeFeed[] = [];
+	const started: string[] = []; // env of every watcher started
+	const stopped: string[] = []; // "a" for a watcher, "a:codex" for a channel
+	const watchers: FakeWatcher[] = [];
+	const channels: FakeChannel[] = [];
 	const opened: Array<{ title: string; argv: string[] }> = [];
 	let persisted: Persisted = {};
+	const live = () => watchers.filter((w) => w.alive).length + channels.filter((c) => c.alive).length;
 	const host: HostAdapter = {
 		id: "fh",
-		policy: { idleStop: opts.idleStop ?? true, agentSetup: "auto" },
+		policy: { idleStop: opts.idleStop ?? true },
 		list: async () => [{ name: "a", status: sbStatus, lastUsedAt: lastUsed }],
-		// Like `sbx inspect`: every live exec counts, our feeds included.
+		// Like `sbx inspect`: every live exec counts, ours included.
 		clients: opts.noClients ? undefined : async () => {
 			clientCalls.push(now);
-			return clientsUnknown ? null : others + watchers.filter((w) => w.alive).length;
+			return clientsUnknown ? null : others + live();
 		},
 		label: (env) => `[${env}]`,
-		// Only command the controller runs itself: agent detection. Answers like the real script would.
-		run: async (env, argv) => {
-			detections.push(env);
-			const script = argv.at(-1) ?? "";
-			return { code: 0, stdout: present.filter((a) => script.includes(`echo ${a}`)).join("\n") + "\n", stderr: "" };
+		spawn: (env, argv): Proc => {
+			started.push(env);
+			const stdin: string[] = [];
+			let onExit: (c: number | null) => void = () => {};
+			const w: FakeWatcher = {
+				env, argv, stdin, stdout: new PassThrough(), alive: true, silent: false,
+				exit: (c) => { if (!w.alive) return; w.alive = false; onExit(c); },
+			};
+			watchers.push(w);
+			return {
+				stdin: new Writable({ write(chunk, _e, cb) { stdin.push(String(chunk)); cb(); } }),
+				stdout: w.stdout,
+				onExit: (cb) => { onExit = cb; },
+				stop: () => { stopped.push(env); if (!opts.slowStop) w.exit(143); },
+			};
 		},
-		spawn: () => { throw new Error("agents in these tests don't spawn"); },
 		interactiveArgv: (env, argv) => ["host-exec", env, ...argv],
 	};
-	const agent = (id: string): AgentAdapter => ({
-		id,
-		detectCmd: "true",
-		heartbeatMs: opts.heartbeatMs ?? 3 * MIN,
-		setup: async () => ({ ok: true }),
-		start: (_h, env, _o, sink) => {
-			started.push(env);
-			const w: FakeFeed = { agent: id, env, sink, alive: true, silent: false, onExit: (c) => { w.alive = false; sink.exit(c); } };
-			watchers.push(w);
-			return { stop: () => { stopped.push(env); w.onExit(143); } };
-		},
-		attachArgv: (sid) => [`${id}-attach`, sid],
-	});
+	const agent = (id: string): AgentAdapter =>
+		id === "codex"
+			? {
+				id, kind: "stream", fragment: `# ${id} fragment`, heartbeatMs: opts.heartbeatMs ?? 3 * MIN,
+				open: (_h, env, _o, sink) => {
+					const ch: FakeChannel = { agent: id, env, sink, alive: true, silent: false, exit: (c) => { if (!ch.alive) return; ch.alive = false; sink.exit(c); } };
+					channels.push(ch);
+					// slowStop: like a real proxy, it exits a moment after being told to (the test calls exit)
+					return { stop: () => { stopped.push(`${env}:${id}`); if (!opts.slowStop) ch.exit(143); } };
+				},
+				attachArgv: (sid) => [`${id}-attach`, sid],
+			}
+			: { id, kind: "line", fragment: `# ${id} fragment`, sessions: (raw) => raw as AgentSession[], attachArgv: (sid) => [`${id}-attach`, sid] };
 	const ui: UiAdapter = {
 		id: "fui",
 		open: async (title, argv) => { opened.push({ title, argv }); return `w:${opened.length}`; },
@@ -79,24 +92,32 @@ function setup(
 		persist: (p) => { persisted = p; },
 		log: (m) => process.env.DECK_TEST_LOG && console.log("LOG", m),
 		hosts: [host],
-		agents: (opts.agents ?? ["claude"]).map(agent),
+		agents: ids.map(agent),
+		watcher: "# env loop",
+		watcherRefreshMs: opts.watcherRefreshMs,
 		ui,
 	};
 	const c = new Controller(deps);
-	const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
-	const snap = (state: string, w: FakeFeed = watchers.at(-1)!, id = "s1") => w.sink.snapshot([session(id, state)]);
+	/** A line from the environment watcher (readline handles it synchronously). */
+	const say = (o: object, w: FakeWatcher = watchers.at(-1)!) => { w.stdout.emit("data", Buffer.from(JSON.stringify(o) + "\n")); };
+	const agents = (states: Record<string, string>, w?: FakeWatcher) => say({ t: "agents", states }, w);
+	/** Sessions of one agent: a line agent's come from the watcher, a stream agent's from its channel. */
+	const snap = (state: string, id = "s1", agentId = ids[0]) => {
+		if (agentId === "codex") channels.filter((ch) => ch.alive).at(-1)!.sink.snapshot([session(id, state)]);
+		else say({ t: "snap", agent: agentId, sessions: [session(id, state)] });
+	};
 	return {
-		c, started, stopped, watchers, snap, opened, detections, clientCalls,
+		c, started, stopped, watchers, channels, opened, clientCalls, say, agents, snap,
 		setOthers: (n: number) => { others = n; },
 		setClientsUnknown: (u: boolean) => { clientsUnknown = u; },
 		persisted: () => persisted,
-		setPresent: (a: string[]) => { present = a; },
-		// Like a real feed, live ones send a heartbeat every 3 min of (fake) time unless made silent.
+		// Like the real ones, live watchers and channels send a heartbeat every 3 min of (fake) time unless made silent.
 		advance: (ms: number) => {
 			const end = now + ms;
 			while (now < end) {
 				now = Math.min(end, now + 3 * MIN);
-				for (const w of watchers) if (w.alive && !w.silent) w.sink.heartbeat();
+				for (const w of watchers) if (w.alive && !w.silent) say({ t: "hb" }, w);
+				for (const ch of channels) if (ch.alive && !ch.silent) ch.sink.heartbeat();
 			}
 		},
 		use: () => { lastUsed = now; },
@@ -104,10 +125,16 @@ function setup(
 	};
 }
 
-test("starts one watcher for a running sandbox, none for a stopped one", async () => {
-	const r = setup("running");
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
+/** Loaded, first round done, the watcher reporting every agent up. */
+async function running(r: ReturnType<typeof setup>, settings: object = {}) {
+	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30, ...settings } });
 	await r.c.tick();
+	r.agents({ claude: "up", codex: "up" });
+}
+
+test("one watcher for a running sandbox, none for a stopped one", async () => {
+	const r = setup("running");
+	await running(r);
 	await r.c.tick();
 	assert.deepEqual(r.started, ["a"]);
 	r.c.stop();
@@ -119,10 +146,18 @@ test("starts one watcher for a running sandbox, none for a stopped one", async (
 	s.c.stop();
 });
 
+test("the watcher runs every agent's fragment, then the loop, told which agents and its refresh", async () => {
+	const r = setup("running", { agents: ["claude", "codex"], watcherRefreshMs: 120_000 });
+	await running(r);
+	const argv = r.watchers[0].argv;
+	assert.deepEqual(argv.slice(0, 5), ["env", "DECK_AGENTS=claude codex", "DECK_REFRESH=120", "bash", "-c"]);
+	assert.equal(argv[5], "# claude fragment\n# codex fragment\n# env loop");
+	r.c.stop();
+});
+
 test("keep-alive while a session is live; idle stop after X without one", async () => {
 	const r = setup();
-	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30 } });
-	await r.c.tick();
+	await running(r);
 	r.snap("working");
 	r.advance(40 * MIN);
 	r.snap("working"); // still live: refreshes keep-alive
@@ -138,10 +173,9 @@ test("keep-alive while a session is live; idle stop after X without one", async 
 	r.c.stop();
 });
 
-test("a session that stays working past X without a new snapshot keeps its feed (heartbeats count)", async () => {
+test("a session that stays working past X without a new snapshot keeps the watcher (heartbeats count)", async () => {
 	const r = setup();
-	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30 } });
-	await r.c.tick();
+	await running(r);
 	r.snap("working"); // then nothing changes for a long tool call: heartbeats only
 	r.advance(90 * MIN);
 	await r.c.tick();
@@ -153,18 +187,26 @@ test("a session that stays working past X without a new snapshot keeps its feed 
 	r.c.stop();
 });
 
-/** Runs to the point where X has passed with nothing live (feed for "a" running, done session). */
-async function pastX(r: ReturnType<typeof setup>) {
-	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30 } });
+test("a stream agent's session working past X keeps the environment watched (its channel's heartbeats count)", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
+	await running(r);
+	r.snap("working", "x1", "codex");
+	r.advance(90 * MIN);
 	await r.c.tick();
+	assert.deepEqual(r.stopped, []);
+	r.c.stop();
+});
+
+/** Runs to the point where X has passed with nothing live (watcher for "a" running, done session). */
+async function pastX(r: ReturnType<typeof setup>) {
+	await running(r);
 	r.snap("done");
 	r.advance(30 * MIN);
 }
 
 test("clients are only asked for once X has passed with nothing live", async () => {
 	const r = setup();
-	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30 } });
-	await r.c.tick();
+	await running(r);
 	r.snap("working");
 	r.advance(20 * MIN);
 	await r.c.tick();
@@ -186,7 +228,7 @@ test("X passed but someone else holds the sandbox (an attach window): keeps watc
 	r.setOthers(0); // window closed
 	r.advance(1000);
 	await r.c.tick();
-	assert.deepEqual(r.stopped, ["a"], "the feed was all that held it: idle stop");
+	assert.deepEqual(r.stopped, ["a"], "the watcher was all that held it: idle stop");
 	r.c.stop();
 });
 
@@ -205,11 +247,12 @@ test("client count unknown, or a host that can't tell: keeps watching", async ()
 	n.c.stop();
 });
 
-test("two agents: both feeds count as ours; idle stop stops both", async () => {
+test("the watcher and an open channel both count as ours; idle stop ends both", async () => {
 	const r = setup("running", { agents: ["claude", "codex"] });
 	await pastX(r);
+	assert.equal(r.channels.length, 1);
 	await r.c.tick();
-	assert.deepEqual(r.stopped, ["a", "a"]);
+	assert.deepEqual([...r.stopped].sort(), ["a", "a:codex"]);
 	r.c.stop();
 });
 
@@ -272,16 +315,15 @@ test("still running 90 s after an idle stop with nobody on it: it doesn't sleep;
 
 test("a watcher that dies on its own restarts after the backoff, if the sandbox still runs", async () => {
 	const r = setup();
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
-	await r.c.tick();
-	r.watchers[0].onExit(1);
+	await running(r);
+	r.watchers[0].exit(1);
 	r.advance(1000);
 	await r.c.tick();
 	assert.equal(r.started.length, 1, "within backoff");
 	r.advance(5000);
 	await r.c.tick();
 	assert.equal(r.started.length, 2, "restarted");
-	r.watchers[1].onExit(1);
+	r.watchers[1].exit(1);
 	r.setStatus("stopped");
 	r.advance(10_000);
 	await r.c.tick();
@@ -291,9 +333,8 @@ test("a watcher that dies on its own restarts after the backoff, if the sandbox 
 
 test("after an unexpected watcher end, the restart comes right after the backoff, not at the next round", async () => {
 	const r = setup();
-	r.c.load({ settings: { lsIntervalSeconds: 600 } }); // next regular round is 10 min away
-	await r.c.tick();
-	r.watchers[0].onExit(1);
+	await running(r, { lsIntervalSeconds: 600 }); // next regular round is 10 min away
+	r.watchers[0].exit(1);
 	r.advance(6000); // fake clock past the 5 s backoff
 	await new Promise((res) => setTimeout(res, 5600)); // the scheduled restart fires after ~5.2 s real time
 	assert.equal(r.started.length, 2, "restarted without waiting for the 10 min round");
@@ -302,8 +343,7 @@ test("after an unexpected watcher end, the restart comes right after the backoff
 
 test("a watcher with no heartbeat for 2 refreshes + 30 s is replaced", async () => {
 	const r = setup();
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
-	await r.c.tick();
+	await running(r);
 	r.snap("working");
 	r.watchers[0].silent = true; // hung exec: no more lines
 	r.advance(6 * MIN + 29_000);
@@ -318,26 +358,29 @@ test("a watcher with no heartbeat for 2 refreshes + 30 s is replaced", async () 
 	r.c.stop();
 });
 
-test("the hung-feed grace follows the agent's own heartbeat interval", async () => {
-	const r = setup("running", { heartbeatMs: 10 * MIN });
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
-	await r.c.tick();
-	r.snap("working");
+test("the hung-watcher grace follows the watcher's refresh; a channel's follows its agent's heartbeat", async () => {
+	const r = setup("running", { agents: ["claude", "codex"], watcherRefreshMs: 10 * MIN, heartbeatMs: 1 * MIN });
+	await running(r);
+	r.snap("working", "x1", "codex");
 	r.watchers[0].silent = true;
-	r.advance(20 * MIN + 29_000); // a 3-min agent would have been replaced long ago
+	r.channels[0].silent = true;
+	r.advance(2 * MIN + 31_000);
 	await r.c.tick();
-	assert.deepEqual(r.stopped, [], "within 2 × 10 min + 30 s");
-	r.advance(2000);
+	assert.deepEqual(r.stopped, ["a:codex"], "channel silent past 2 × 1 min + 30 s: closed");
+	assert.deepEqual(r.watchers[0].stdin, ["probe codex\n"], "and the watcher asked whether it is still up");
+	r.advance(17 * MIN); // watcher silent 19.5 min in all
 	await r.c.tick();
-	assert.deepEqual(r.stopped, ["a"]);
+	assert.ok(!r.stopped.includes("a"), "within 2 × 10 min + 30 s");
+	r.advance(2 * MIN);
+	await r.c.tick();
+	assert.ok(r.stopped.includes("a"));
 	r.c.stop();
 });
 
 test("a short press opens the UI on the host's interactive wrapper around the agent's attach command", async () => {
 	const r = setup();
 	r.c.keyAppeared("k0", 0, 0);
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
-	await r.c.tick();
+	await running(r);
 	r.snap("working");
 	r.c.keyDown("k0");
 	r.c.keyUp("k0");
@@ -347,73 +390,129 @@ test("a short press opens the UI on the host's interactive wrapper around the ag
 	r.c.stop();
 });
 
-test("two agents in one environment: one feed each, tagged with their agent", async () => {
+test("two agents in one environment: sessions tagged with their agent (line agent via the watcher, stream agent via its channel)", async () => {
 	const r = setup("running", { agents: ["claude", "codex"] });
 	r.c.keyAppeared("k0", 0, 0);
 	r.c.keyAppeared("k1", 0, 1);
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
-	await r.c.tick();
-	assert.deepEqual(r.watchers.map((w) => w.agent), ["claude", "codex"]);
-	r.snap("working", r.watchers[0], "c1");
-	r.snap("blocked", r.watchers[1], "x1");
+	await running(r);
+	assert.equal(r.watchers.length, 1, "one watcher for both");
+	assert.equal(r.channels.length, 1, "a channel for the stream agent only");
+	r.snap("working", "c1", "claude");
+	r.snap("blocked", "x1", "codex");
 	const slots = r.persisted().slots!;
 	assert.deepEqual([slots["c1-uuid"].agent, slots["x1-uuid"].agent], ["claude", "codex"]);
 	assert.deepEqual([slots["c1-uuid"].host, slots["x1-uuid"].env], ["fh", "a"]);
 	r.c.stop();
 });
 
-test("one feed dying turns only its own sessions offline", async () => {
+test("a channel that ends on its own: only its agent goes offline; the watcher is asked to probe; reopened only once it reports up, after the backoff", async () => {
 	const r = setup("running", { agents: ["claude", "codex"] });
 	r.c.keyAppeared("k0", 0, 0);
 	r.c.keyAppeared("k1", 0, 1);
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
-	await r.c.tick();
-	r.snap("working", r.watchers[0], "c1");
-	r.snap("working", r.watchers[1], "x1");
-	r.watchers[1].onExit(1);
+	await running(r);
+	r.snap("working", "c1", "claude");
+	r.snap("working", "x1", "codex");
+	r.channels[0].exit(1); // e.g. its daemon was killed
 	const slots = r.persisted().slots!;
 	assert.equal(slots["c1-uuid"].state, "working");
 	assert.equal(slots["x1-uuid"].state, "offline");
+	assert.deepEqual(r.watchers[0].stdin, ["probe codex\n"]);
+	r.advance(6000);
+	await r.c.tick();
+	assert.equal(r.channels.length, 1, "not reopened before the watcher says it is up again");
+	r.agents({ claude: "up", codex: "down" }); // no daemon answers
+	await r.c.tick();
+	assert.equal(r.channels.length, 1);
+	r.agents({ claude: "up", codex: "up" }); // a new daemon
+	assert.equal(r.channels.length, 2, "reopened (backoff long over)");
 	r.c.stop();
 });
 
-test("only agents installed in the environment get a feed; none installed, no feed", async () => {
-	const r = setup("running", { agents: ["claude", "codex"], present: ["codex"] });
+test("a stream agent reported down closes its channel; one reported up right after a channel end waits out the backoff", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
+	await running(r);
+	r.agents({ claude: "up", codex: "down" });
+	assert.deepEqual(r.stopped, ["a:codex"]);
+	r.agents({ claude: "up", codex: "up" });
+	assert.equal(r.channels.length, 2, "closed by us: no backoff");
+	r.channels[1].exit(1);
+	r.agents({ claude: "up", codex: "up" });
+	assert.equal(r.channels.length, 2, "within the backoff");
+	r.advance(6000);
+	await r.c.tick();
+	assert.equal(r.channels.length, 3);
+	r.c.stop();
+});
+
+test("a channel that keeps ending before it reports (daemon answers, proxy fails): reopen backoff doubles; a report resets it", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
+	await running(r);
+	const failAndAnswerUp = () => { r.channels.at(-1)!.exit(1); r.agents({ claude: "up", codex: "up" }); };
+	failAndAnswerUp(); // 1st failure: 5 s
+	r.advance(4000); await r.c.tick(); assert.equal(r.channels.length, 1);
+	r.advance(1500); await r.c.tick(); assert.equal(r.channels.length, 2);
+	failAndAnswerUp(); // 2nd in a row: 10 s
+	r.advance(9000); await r.c.tick(); assert.equal(r.channels.length, 2, "within 10 s");
+	r.advance(1500); await r.c.tick(); assert.equal(r.channels.length, 3);
+	failAndAnswerUp(); // 3rd: 20 s
+	r.advance(19_000); await r.c.tick(); assert.equal(r.channels.length, 3, "within 20 s");
+	r.advance(1500); await r.c.tick(); assert.equal(r.channels.length, 4);
+	r.snap("working", "x1", "codex"); // it works now
+	failAndAnswerUp(); // ended after reporting: back to 5 s
+	r.advance(5500); await r.c.tick(); assert.equal(r.channels.length, 5);
+	r.c.stop();
+});
+
+test("a channel we closed is reopened as soon as it has exited if its agent is up again meanwhile", async () => {
+	const r = setup("running", { agents: ["claude", "codex"], slowStop: true });
+	await running(r);
+	r.agents({ claude: "up", codex: "down" }); // closing; the proxy takes a moment to exit
+	r.agents({ claude: "up", codex: "up" });
+	assert.equal(r.channels.length, 1, "the old one is still exiting");
+	r.channels[0].exit(143);
+	assert.equal(r.channels.length, 2, "reopened on its exit, not at the next round");
+	r.c.stop();
+});
+
+test("an idle stop reopens nothing, even if a channel exits before the watcher does", async () => {
+	const r = setup("running", { agents: ["claude", "codex"], slowStop: true });
+	await pastX(r);
+	await r.c.tick(); // idle stop: both told to stop, both still exiting
+	r.channels[0].exit(143); // the channel exits first, while the watcher is still there
+	assert.equal(r.channels.length, 1, "not reopened");
+	r.watchers[0].exit(143);
+	r.c.stop();
+});
+
+test("an agent that isn't installed gets nothing; installed later, it is picked up by the same watcher", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
 	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
 	await r.c.tick();
+	r.agents({ claude: "up", codex: "absent" });
 	await r.c.tick();
-	assert.deepEqual(r.watchers.map((w) => w.agent), ["codex"]);
-	assert.equal(r.detections.length, 1, "detected once while it keeps running");
-	r.c.stop();
-
-	const n = setup("running", { present: [] });
-	n.c.load({ settings: { lsIntervalSeconds: 3600 } });
-	await n.c.tick();
-	assert.deepEqual(n.started, [], "no agent: nothing to exec");
-	n.c.stop();
-});
-
-test("detection runs again after the environment restarts", async () => {
-	const r = setup("running", { agents: ["claude", "codex"], present: ["claude"] });
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
-	await r.c.tick();
-	assert.deepEqual(r.watchers.map((w) => w.agent), ["claude"]);
-	r.setStatus("stopped");
-	r.watchers[0].onExit(1); // the sandbox stopped under it
-	await r.c.tick();
-	r.setPresent(["claude", "codex"]); // codex installed meanwhile
-	r.setStatus("running");
-	r.advance(10_000);
-	await r.c.tick();
-	assert.equal(r.detections.length, 2);
-	assert.deepEqual(r.watchers.slice(1).map((w) => w.agent).sort(), ["claude", "codex"]);
+	assert.equal(r.channels.length, 0);
+	r.agents({ claude: "up", codex: "up" });
+	assert.equal(r.channels.length, 1);
+	assert.equal(r.started.length, 1, "no second watcher");
 	r.c.stop();
 });
 
-test("a host with idleStop off never stops a feed for idleness", async () => {
+test("the watcher ending closes the channels too; they reopen once a new watcher reports", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
+	await running(r);
+	r.watchers[0].exit(1);
+	assert.deepEqual(r.stopped, ["a:codex"]);
+	r.advance(6000);
+	await r.c.tick();
+	assert.equal(r.channels.length, 1, "new watcher, nothing reported yet");
+	r.agents({ claude: "up", codex: "up" });
+	assert.equal(r.channels.length, 2);
+	r.c.stop();
+});
+
+test("a host with idleStop off never stops the watcher for idleness", async () => {
 	const r = setup("running", { idleStop: false });
-	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30 } });
-	await r.c.tick();
+	await running(r);
 	r.snap("done");
 	r.advance(120 * MIN);
 	await r.c.tick();
