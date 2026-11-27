@@ -1,49 +1,82 @@
-// Feed lifecycle (spec: "Sandbox lifetime").
-// A feed's long-lived exec is also the keep-alive: hold the environment while a session is live,
-// let go after X without one, re-arm when someone uses the environment again.
+// Environment lifetime: when the deck watches an environment (spec: "Sandbox lifetime").
+// The deck's feeds are clients of the environment, and a sandbox only sleeps once it has no clients.
+//   1. Never wake an environment: only start feeds in one its host just reported running.
+//   2. Watch every running environment that something else holds too: watching it then costs nothing.
+//   3. Be the reason an environment stays up only while one of its sessions is live (working/blocked)
+//      and for X after that. Background sessions are not clients: if everyone left while an agent
+//      works, the feeds are what keeps it alive.
+// One decision per environment; all of its feeds start and stop together.
 
 /** One environment as its host adapter lists it. */
 export interface EnvInfo {
 	name: string;
 	status: "running" | "stopped" | string;
-	/** Last use as the host reports it (sbx: `last_used_at`), epoch ms. */
+	/** Last use as the host reports it (sbx: `last_used_at`, moved by every new exec), epoch ms. */
 	lastUsedAt: number;
 }
 
-export interface WatcherState {
-	running: boolean;
-	/** Last time the watcher saw a working/blocked session, or when it started (epoch ms). */
+export interface EnvLife {
+	/** Last time a feed saw a live session, or when the feeds started (epoch ms). */
 	lastLiveAt: number;
-	/** Set when WE stopped it for idleness: epoch ms after its exec ended. */
+	/** When we stopped the feeds for idleness; null if we didn't. */
 	idleStoppedAt: number | null;
-	/** Set when its exec ended on its own (sandbox stopped / error): epoch ms. */
-	exitedAt: number | null;
+	/** Seen running well after an idle stop with no other client: this environment doesn't sleep (e.g. a
+	 *  detached sandbox). Idle stops are off until it has been seen stopped. */
+	staysUp: boolean;
 }
 
-export type WatcherAction = "start" | "stop" | "none";
+export const newLife = (now: number): EnvLife => ({ lastLiveAt: now, idleStoppedAt: null, staysUp: false });
 
 export interface LifetimeConfig {
-	/** Idle stop after this long with no live session (ms). */
+	/** X: idle stop after this long with no live session (ms). */
 	idleMs: number;
 	/** Host policy: false = never stop for idleness (nothing to let sleep). */
 	idleStop: boolean;
-	/** Don't restart a watcher that just exited on its own sooner than this (ms). */
-	restartBackoffMs: number;
+	/** After an idle stop, a sandbox with no client stops on its own within this long (sbx: 30 s + a list round). */
+	sleepGraceMs: number;
 }
 
-export function decide(sb: EnvInfo, w: WatcherState | undefined, now: number, cfg: LifetimeConfig): WatcherAction {
-	if (w?.running) {
-		return cfg.idleStop && now - w.lastLiveAt >= cfg.idleMs ? "stop" : "none";
+/** Clients holding the environment (sbx: `sessions` of `sbx inspect`), ours included. null: unknown. */
+export type Clients = number | null;
+
+export interface Decision {
+	/** watch: feeds should run (start the missing ones). idle: no feed should run (stop them).
+	 *  hold: not running: start nothing (an exec would wake it), stop nothing (feeds end with it, and a
+	 *  status that flickers to stopped must not blind the deck). ask: call again with `clients`. */
+	action: "watch" | "idle" | "hold" | "ask";
+	life: EnvLife;
+	/** Why, when the decision is one worth logging. */
+	note?: string;
+}
+
+/**
+ * @param ours    the deck's own feeds running in this environment (each is one client)
+ * @param clients undefined: not asked yet; the result is "ask" if the decision needs it
+ */
+export function decide(env: EnvInfo, life: EnvLife, now: number, ours: number, clients: Clients | undefined, cfg: LifetimeConfig): Decision {
+	if (env.status !== "running") {
+		// Running again later means someone started it: watch it then.
+		return { action: "hold", life: newLife(now) };
 	}
-	// Only ever exec into an environment its host just reported running: `sbx exec` would start a stopped one.
-	if (sb.status !== "running") return "none";
-	if (!w) return "start"; // first sight (plugin start or newly started sandbox)
-	if (w.idleStoppedAt !== null) return sb.lastUsedAt > w.idleStoppedAt ? "start" : "none"; // re-arm on use
-	if (w.exitedAt !== null && now - w.exitedAt < cfg.restartBackoffMs) return "none";
-	return "start";
-}
+	const watch = (note?: string, l: Partial<EnvLife> = {}): Decision => ({ action: "watch", life: { ...life, ...l }, note });
+	const others = clients == null ? null : Math.max(0, clients - ours);
 
-/** Fold a watcher snapshot into its state: any live session refreshes lastLiveAt. */
-export function noteSnapshot(w: WatcherState, anyLive: boolean, now: number): WatcherState {
-	return anyLive ? { ...w, lastLiveAt: now } : w;
+	if (ours > 0) {
+		if (!cfg.idleStop || now - life.lastLiveAt < cfg.idleMs || life.staysUp) return watch();
+		if (clients === undefined) return { action: "ask", life };
+		if (others === null) return watch("kept past X: client count unknown");
+		if (others > 0) return watch(`kept past X: ${others} other client(s)`);
+		return { action: "idle", life: { ...life, idleStoppedAt: now }, note: `idle stop: no other client (${clients} = ours)` };
+	}
+
+	// No feed running. Not idle-stopped by us: first sight, or a feed ended on its own (backoff is per feed).
+	const restart = { lastLiveAt: now, idleStoppedAt: null };
+	if (life.idleStoppedAt === null) return watch(undefined, restart);
+	if (env.lastUsedAt > life.idleStoppedAt) return watch("re-armed: used since the idle stop", restart);
+	if (clients === undefined) return { action: "ask", life };
+	if (others !== null && others > 0) return watch(`re-armed: ${others} other client(s)`, restart);
+	if (now - life.idleStoppedAt >= cfg.sleepGraceMs) {
+		return watch("re-armed: still running after the idle stop, so it doesn't sleep; no more idle stops until it stops", { ...restart, staysUp: true });
+	}
+	return { action: "idle", life };
 }

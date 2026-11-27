@@ -1,7 +1,7 @@
 // Glue between OpenDeck events, the pure core and the adapters. Talks to hosts, agents and the UI only
 // through their interfaces: nothing here knows sbx, Claude, Codex, Konsole or KWin.
 import { assign, orderSlots, swapSlots, type SlotMap } from "./core/slots.ts";
-import { decide, noteSnapshot, type EnvInfo, type WatcherState } from "./core/lifetime.ts";
+import { decide, newLife, type Clients, type EnvInfo, type EnvLife } from "./core/lifetime.ts";
 import { feedKey, isLive, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
 import { renderKey, type KeyView } from "./render.ts";
 import type { HostAdapter } from "./hosts/host.ts";
@@ -9,7 +9,8 @@ import type { AgentAdapter, Feed } from "./agents/agent.ts";
 import type { UiAdapter, WindowRef } from "./ui/ui.ts";
 
 export interface Settings {
-	/** Spec: X, e.g. 30 min. A non-live session frees its key after X; an environment with no live session for X lets go of its feeds. */
+	/** Spec: X, e.g. 30 min. A non-live session frees its key after X; an environment whose feeds are all that
+	 *  holds it lets go of them after X without a live session (core/lifetime.ts). */
 	timeoutMinutes: number;
 	/** Spec: every 30 s. How often hosts list their environments. */
 	lsIntervalSeconds: number;
@@ -59,14 +60,15 @@ export interface Deps {
 	ui: UiAdapter;
 }
 
-/** One agent in one environment. Lifetime is decided per feed; liveness is shared by an environment's feeds. */
+/** One agent in one environment. Whether it should run is decided per environment (core/lifetime.ts). */
 interface FeedState {
 	key: string;
 	agent: AgentAdapter;
 	feed?: Feed;
-	state?: WatcherState;
 	/** We asked it to stop for idleness. */
 	stopping?: boolean;
+	/** When it ended on its own (exec dropped, hung): restart only after a backoff. */
+	exitedAt: number | null;
 	setupDone?: boolean;
 	setupRunning?: boolean;
 	sessions: AgentSession[];
@@ -81,12 +83,17 @@ interface Env {
 	detected?: string[];
 	/** Feeds of the detected agents (kept for one that went missing while its feed still runs). */
 	feeds: FeedState[];
+	life: EnvLife;
+	/** Last lifetime note logged, so a reason that holds for many rounds is logged once. */
+	note?: string;
 }
 
 /** A feed silent for two of its agent's heartbeat intervals and this much more is taken as hung. */
 const HEARTBEAT_SLACK_MS = 30_000;
 const heartbeatGraceMs = (a: AgentAdapter): number => 2 * a.heartbeatMs + HEARTBEAT_SLACK_MS;
 const RESTART_BACKOFF_MS = 5_000;
+/** sbx stops a sandbox 30 s after its last exec ends; one list round (30 s) and slack on top. */
+const SLEEP_GRACE_MS = 90_000;
 
 export class Controller {
 	private keys = new Map<string, KeyPos>();
@@ -348,27 +355,39 @@ export class Controller {
 		await this.d.ui.refresh().catch((err) => this.d.log(`window refresh failed: ${String(err)}`));
 		await Promise.all(this.d.hosts.map((h) => this.listHost(h)));
 		await Promise.all([...this.envs.values()].filter((e) => e.info.status === "running" && !e.detected).map((e) => this.detect(e)));
+		await Promise.all([...this.envs.values()].map((e) => this.lifetime(e)));
+		this.update();
+	}
+
+	/** Starts or stops an environment's feeds as core/lifetime.ts decides; asks the host for its clients only when needed. */
+	private async lifetime(env: Env): Promise<void> {
+		if (!env.feeds.length) return;
 		const now = this.d.now();
-		for (const env of this.envs.values()) {
-			for (const f of env.feeds) {
-				if (f.feed && now - f.lastLineAt > heartbeatGraceMs(f.agent)) {
-					this.d.log(`${f.key}: no heartbeat, restarting feed`);
-					f.feed.stop(); // exit handler marks it offline
-					continue;
-				}
-				const action = decide(env.info, f.state, now, {
-					idleMs: this.settings.timeoutMinutes * 60_000,
-					idleStop: env.host.policy.idleStop,
-					restartBackoffMs: RESTART_BACKOFF_MS,
-				});
-				if (action === "start") this.startFeed(env, f);
-				else if (action === "stop" && f.feed) {
-					f.stopping = true;
-					f.feed.stop();
-				}
+		for (const f of env.feeds) {
+			if (f.feed && now - f.lastLineAt > heartbeatGraceMs(f.agent)) {
+				this.d.log(`${f.key}: no heartbeat, restarting feed`);
+				f.feed.stop(); // its exit handler marks it offline and starts the backoff
 			}
 		}
-		this.update();
+		const ours = env.feeds.filter((f) => f.feed).length;
+		const cfg = { idleMs: this.settings.timeoutMinutes * 60_000, idleStop: env.host.policy.idleStop, sleepGraceMs: SLEEP_GRACE_MS };
+		let d = decide(env.info, env.life, now, ours, undefined, cfg);
+		if (d.action === "ask") {
+			const clients: Clients = env.host.clients ? await env.host.clients(env.info.name).catch(() => null) : null;
+			d = decide(env.info, env.life, this.d.now(), ours, clients, cfg);
+		}
+		env.life = d.life;
+		if (d.note !== env.note) {
+			if (d.note) this.d.log(`${env.host.id}/${env.info.name}: ${d.note}`);
+			env.note = d.note;
+		}
+		for (const f of env.feeds) {
+			if (d.action === "watch" && !f.feed && (f.exitedAt === null || now - f.exitedAt >= RESTART_BACKOFF_MS)) this.startFeed(env, f);
+			else if (d.action === "idle" && f.feed) {
+				f.stopping = true;
+				f.feed.stop();
+			}
+		}
 	}
 
 	private async listHost(host: HostAdapter): Promise<void> {
@@ -388,7 +407,7 @@ export class Controller {
 		for (const info of list) {
 			const k = `${host.id}/${info.name}`;
 			seen.add(k);
-			const env: Env = this.envs.get(k) ?? { host, info, feeds: [] };
+			const env: Env = this.envs.get(k) ?? { host, info, feeds: [], life: newLife(this.d.now()) };
 			// Started again: what is installed may have changed.
 			if (env.info.status !== "running" && info.status === "running") env.detected = undefined;
 			env.info = info;
@@ -424,6 +443,7 @@ export class Controller {
 						sessions: [],
 						online: false,
 						lastLineAt: now,
+						exitedAt: null,
 					},
 			);
 	}
@@ -443,9 +463,8 @@ export class Controller {
 				.finally(() => (f.setupRunning = false));
 		}
 		this.d.log(`${f.key}: starting feed`);
-		const now = this.d.now();
-		f.state = { running: true, lastLiveAt: now, idleStoppedAt: null, exitedAt: null };
-		f.lastLineAt = now;
+		f.lastLineAt = this.d.now();
+		f.exitedAt = null;
 		f.stopping = false;
 		f.feed = f.agent.start(env.host, name, { retainMs: () => this.settings.timeoutMinutes * 60_000 }, {
 			snapshot: (sessions) => this.onSnapshot(env, f, sessions),
@@ -477,17 +496,13 @@ export class Controller {
 
 	/** A live session in any of the environment's feeds keeps all of them (and so the environment) up. */
 	private noteLive(env: Env, sessions: AgentSession[], now: number): void {
-		const anyLive = sessions.some((s) => isLive(s.state));
-		for (const g of env.feeds) if (g.state) g.state = noteSnapshot(g.state, anyLive, now);
+		if (sessions.some((s) => isLive(s.state))) env.life = { ...env.life, lastLiveAt: now };
 	}
 
 	private onFeedExit(f: FeedState, code: number | null): void {
-		const now = this.d.now();
 		f.feed = undefined;
 		f.online = false;
-		f.state = f.state
-			? { ...f.state, running: false, idleStoppedAt: f.stopping ? now : null, exitedAt: f.stopping ? null : now }
-			: undefined;
+		f.exitedAt = f.stopping ? null : this.d.now();
 		this.d.log(`${f.key}: feed ended (${code}${f.stopping ? ", idle stop" : ""})`);
 		// Unexpected end (exec dropped, or we replaced a silent one): restart right after the backoff instead
 		// of waiting for the next round, so its keys show offline as briefly as possible.

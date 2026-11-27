@@ -1,10 +1,12 @@
 #!/bin/bash
 # Fake sbx for tests: one sandbox "local" (status from $DECK_FAKE_STATUS, default running);
-# `exec [-i] [-t] [-it] <sandbox> cmd...` runs cmd locally with the fakes (claude, codex) first on PATH.
+# `exec [-i] [-t] [-it] <sandbox> cmd...` runs cmd locally with the fakes (claude, codex) first on PATH;
+# `inspect <sandbox> --json` reports $DECK_FAKE_CLIENTS sessions (default 0).
 here=$(cd "$(dirname "$0")" && pwd)
 echo "sbx $*" | head -c 200 >> "${DECK_FAKE_LOG:-/dev/null}"; echo >> "${DECK_FAKE_LOG:-/dev/null}"
 case "$1" in
 ls) printf '[{"name":"local","id":"x","agent":"shell","status":"%s","last_used_at":"%s","workspaces":[],"created_at":"x"}]\n' "${DECK_FAKE_STATUS:-running}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
+inspect) printf '{"name":"%s","state":"%s","sessions":%s}\n' "$2" "${DECK_FAKE_STATUS:-running}" "${DECK_FAKE_CLIENTS:-0}" ;;
 exec)
 	shift; while [[ "${1:-}" == -* ]]; do shift; done; shift
 	# DECK_FAKE_REAL_CLAUDE=1: run against the real claude (local sessions) instead of the fake one

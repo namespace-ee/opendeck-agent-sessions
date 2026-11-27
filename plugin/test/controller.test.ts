@@ -12,12 +12,18 @@ const MIN = 60_000;
 
 interface FakeFeed { agent: string; env: string; sink: FeedSink; alive: boolean; silent: boolean; onExit: (c: number | null) => void }
 
-function setup(status = "running", opts: { agents?: string[]; present?: string[]; idleStop?: boolean; heartbeatMs?: number } = {}) {
+function setup(
+	status = "running",
+	opts: { agents?: string[]; present?: string[]; idleStop?: boolean; heartbeatMs?: number; noClients?: boolean } = {},
+) {
 	let present = opts.present ?? opts.agents ?? ["claude"];
 	const detections: string[] = [];
 	let now = 1_000_000;
 	let lastUsed = now;
 	let sbStatus = status;
+	let others = 0; // clients besides our feeds (attach windows, shells)
+	let clientsUnknown = false;
+	const clientCalls: number[] = [];
 	const started: string[] = [];
 	const stopped: string[] = [];
 	const watchers: FakeFeed[] = [];
@@ -27,6 +33,11 @@ function setup(status = "running", opts: { agents?: string[]; present?: string[]
 		id: "fh",
 		policy: { idleStop: opts.idleStop ?? true, agentSetup: "auto" },
 		list: async () => [{ name: "a", status: sbStatus, lastUsedAt: lastUsed }],
+		// Like `sbx inspect`: every live exec counts, our feeds included.
+		clients: opts.noClients ? undefined : async () => {
+			clientCalls.push(now);
+			return clientsUnknown ? null : others + watchers.filter((w) => w.alive).length;
+		},
 		label: (env) => `[${env}]`,
 		// Only command the controller runs itself: agent detection. Answers like the real script would.
 		run: async (env, argv) => {
@@ -75,7 +86,9 @@ function setup(status = "running", opts: { agents?: string[]; present?: string[]
 	const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
 	const snap = (state: string, w: FakeFeed = watchers.at(-1)!, id = "s1") => w.sink.snapshot([session(id, state)]);
 	return {
-		c, started, stopped, watchers, snap, opened, detections,
+		c, started, stopped, watchers, snap, opened, detections, clientCalls,
+		setOthers: (n: number) => { others = n; },
+		setClientsUnknown: (u: boolean) => { clientsUnknown = u; },
 		persisted: () => persisted,
 		setPresent: (a: string[]) => { present = a; },
 		// Like a real feed, live ones send a heartbeat every 3 min of (fake) time unless made silent.
@@ -140,20 +153,120 @@ test("a session that stays working past X without a new snapshot keeps its feed 
 	r.c.stop();
 });
 
-test("after an idle stop: no restart until the sandbox is used again (re-arm)", async () => {
-	const r = setup();
+/** Runs to the point where X has passed with nothing live (feed for "a" running, done session). */
+async function pastX(r: ReturnType<typeof setup>) {
 	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30 } });
 	await r.c.tick();
 	r.snap("done");
 	r.advance(30 * MIN);
-	await r.c.tick(); // idle stop
-	r.advance(5 * MIN);
+}
+
+test("clients are only asked for once X has passed with nothing live", async () => {
+	const r = setup();
+	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30 } });
 	await r.c.tick();
-	assert.equal(r.started.length, 1, "not restarted while unused");
-	r.use(); // someone attached / ran something: last_used_at moves
+	r.snap("working");
+	r.advance(20 * MIN);
+	await r.c.tick();
+	r.snap("done");
+	r.advance(29 * MIN);
+	await r.c.tick();
+	assert.deepEqual(r.clientCalls, []);
+	r.c.stop();
+});
+
+test("X passed but someone else holds the sandbox (an attach window): keeps watching", async () => {
+	const r = setup();
+	r.setOthers(1);
+	await pastX(r);
+	await r.c.tick();
+	r.advance(60 * MIN);
+	await r.c.tick();
+	assert.deepEqual(r.stopped, []);
+	r.setOthers(0); // window closed
+	r.advance(1000);
+	await r.c.tick();
+	assert.deepEqual(r.stopped, ["a"], "the feed was all that held it: idle stop");
+	r.c.stop();
+});
+
+test("client count unknown, or a host that can't tell: keeps watching", async () => {
+	const r = setup();
+	r.setClientsUnknown(true);
+	await pastX(r);
+	await r.c.tick();
+	assert.deepEqual(r.stopped, []);
+	r.c.stop();
+
+	const n = setup("running", { noClients: true });
+	await pastX(n);
+	await n.c.tick();
+	assert.deepEqual(n.stopped, []);
+	n.c.stop();
+});
+
+test("two agents: both feeds count as ours; idle stop stops both", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
+	await pastX(r);
+	await r.c.tick();
+	assert.deepEqual(r.stopped, ["a", "a"]);
+	r.c.stop();
+});
+
+test("after an idle stop the sandbox sleeps: nothing restarts it; started again, it is watched", async () => {
+	const r = setup();
+	await pastX(r);
+	await r.c.tick(); // idle stop
+	r.setStatus("stopped");
+	r.advance(60 * MIN);
+	await r.c.tick();
+	assert.equal(r.started.length, 1, "never exec into a stopped sandbox");
+	r.setStatus("running"); // someone started it
+	r.advance(1000);
+	await r.c.tick();
+	assert.equal(r.started.length, 2);
+	r.c.stop();
+});
+
+test("after an idle stop: re-armed as soon as someone attaches", async () => {
+	const r = setup();
+	await pastX(r);
+	await r.c.tick(); // idle stop
+	r.advance(30_000);
+	await r.c.tick();
+	assert.equal(r.started.length, 1, "still running, nobody on it: waiting for it to sleep");
+	r.setOthers(1);
+	r.advance(30_000);
+	await r.c.tick();
+	assert.equal(r.started.length, 2, "re-armed");
+	r.c.stop();
+});
+
+test("after an idle stop: re-armed when used since (an exec that came and went)", async () => {
+	const r = setup();
+	await pastX(r);
+	await r.c.tick(); // idle stop
+	r.advance(10_000);
+	r.use();
+	r.advance(10_000);
+	await r.c.tick();
+	assert.equal(r.started.length, 2);
+	r.c.stop();
+});
+
+test("still running 90 s after an idle stop with nobody on it: it doesn't sleep; watched, no more idle stops", async () => {
+	const r = setup();
+	await pastX(r);
+	await r.c.tick(); // idle stop
+	r.advance(89_000);
+	await r.c.tick();
+	assert.equal(r.started.length, 1);
 	r.advance(1000);
 	await r.c.tick();
 	assert.equal(r.started.length, 2, "re-armed");
+	r.advance(5 * 60 * MIN);
+	await r.c.tick();
+	assert.deepEqual(r.stopped, ["a"], "no second idle stop: no cycling");
 	r.c.stop();
 });
 

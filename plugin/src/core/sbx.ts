@@ -1,5 +1,15 @@
-// sbx host: parsing of `sbx ls --format json`.
-import type { EnvInfo } from "./lifetime.ts";
+// sbx host: parsing of `sbx ls --format json` and `sbx inspect <sandbox> --json`.
+import type { Clients, EnvInfo } from "./lifetime.ts";
+
+/** `sessions` from `sbx inspect --json` (v0.50: a number). Anything else is unknown, never thrown. */
+export function parseSbxInspect(json: string): Clients {
+	try {
+		const n = (JSON.parse(json) as { sessions?: unknown })?.sessions;
+		return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : null;
+	} catch {
+		return null;
+	}
+}
 
 /** Parses `sbx ls --format json`. Throws on malformed output so the caller can keep the last good list. */
 export function parseSbxLs(json: string): EnvInfo[] {

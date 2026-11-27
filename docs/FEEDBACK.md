@@ -30,6 +30,11 @@ The design holds: a watcher in each sandbox, hooks only as nudges, sticky slots,
 - Choose one:
   - (a) The watcher is also the keep-alive. Stop it once a sandbox has no working or blocked session for X, so the sandbox can idle out.
   - (b) Require `sbx run -d` and keep the watcher passive.
+- **Decided (2026-11-27):** (a), but only when the deck's feeds are all that holds the sandbox. `sbx inspect
+  <sandbox> --json` gives `sessions`, the daemon's own count of the execs holding it (checked against the
+  `sbx exec` processes on the laptop). The rules are in `plugin/src/core/lifetime.ts` and `docs/install.md`
+  ("Sandbox lifetime"). The first version stopped after X regardless and re-armed only when
+  `last_used_at` moved, which an open attach window never does: keys stayed black while you worked.
 
 4. Discovery
 - `sbx ls --format json` fields: `name`, `id`, `agent`, `status` (`running`/`stopped`), `last_used_at`, `workspaces[]`, `created_at`. There is no attached or detached field.

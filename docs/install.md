@@ -45,6 +45,26 @@ forgets a finished session a minute after its last window closes; the plugin kee
 Key colours: blue = working, yellow = blocked (waiting for an approval or an answer), green = done,
 red = failed, dark red = stopped, grey = offline.
 
+## Sandbox lifetime
+
+A sandbox stops about 30 s after its last `sbx exec` ends, and the plugin's feeds are execs too. So the
+plugin decides, per sandbox and every list round, whether to keep watching it:
+
+- **Never wakes a sandbox.** Feeds start only in a sandbox `sbx ls` just reported running.
+- **Watches every sandbox that is up anyway.** If anything else holds it (an attach window, a shell),
+  the feeds stay, however long nothing works: stopping them would only blind the deck.
+- **Holds a sandbox only while it matters.** It stops a sandbox's feeds only when, for X, none of its
+  sessions was working or blocked, and `sbx inspect <sandbox> --json` shows the feeds as the only
+  sessions. The sandbox then sleeps and its keys go offline. While an agent works the feeds stay, even
+  with every window closed: background sessions don't hold a sandbox, the feeds do.
+- If the client count can't be read, it keeps watching.
+- After such a stop, it watches again as soon as someone attaches, or `last_used_at` moves (an exec
+  that came and went, e.g. `claude --bg` dispatched from a terminal). If the sandbox is still running
+  90 s later with nobody on it, it doesn't sleep (e.g. detached, `sbx run -d`): the plugin watches it
+  again and stops no more until it has been seen stopped.
+
+The plugin log says why: `idle stop: no other client`, `kept past X: 2 other client(s)`, `re-armed: …`.
+
 ## Keys and windows
 
 - Short press: focus the session's Konsole window, or open one attached to it.
