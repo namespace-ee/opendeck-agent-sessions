@@ -69,8 +69,6 @@ interface FeedState {
 	stopping?: boolean;
 	/** When it ended on its own (exec dropped, hung): restart only after a backoff. */
 	exitedAt: number | null;
-	setupDone?: boolean;
-	setupRunning?: boolean;
 	sessions: AgentSession[];
 	online: boolean;
 	lastLineAt: number;
@@ -450,18 +448,6 @@ export class Controller {
 
 	private startFeed(env: Env, f: FeedState): void {
 		const name = env.info.name;
-		// Setup only speeds updates up; the feed works without it. Run it alongside, not before.
-		if (f.agent.setup && env.host.policy.agentSetup === "auto" && !f.setupDone && !f.setupRunning) {
-			f.setupRunning = true;
-			void f.agent
-				.setup(env.host, name)
-				.then((r) => {
-					if (!r.ok) this.d.log(`${f.key}: setup failed: ${r.error ?? "?"} (feed still runs; refresh only)`);
-					else this.d.log(`${f.key}: setup ${r.changed ? "done" : "already done"}`);
-					f.setupDone = r.ok;
-				})
-				.finally(() => (f.setupRunning = false));
-		}
 		this.d.log(`${f.key}: starting feed`);
 		f.lastLineAt = this.d.now();
 		f.exitedAt = null;

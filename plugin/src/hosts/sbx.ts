@@ -8,7 +8,7 @@ import type { HostAdapter, HostPolicy } from "./host.ts";
 export class SbxHost implements HostAdapter {
 	readonly id = "sbx";
 	/** Sandboxes stop 30 s after their last exec ends; agents may set themselves up. */
-	readonly policy: HostPolicy = { idleStop: true, agentSetup: "auto" };
+	readonly policy: HostPolicy = { idleStop: true };
 	private readonly sbx: string;
 
 	/** @param sbx the sbx binary (DECK_SBX overrides, e.g. a fake for tests) */

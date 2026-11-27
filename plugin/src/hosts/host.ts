@@ -6,8 +6,6 @@ import type { Proc, RunResult } from "../sys/proc.ts";
 export interface HostPolicy {
 	/** Environments sleep once nothing holds them: stop the feeds when they are all that does (core/lifetime.ts). */
 	idleStop: boolean;
-	/** "auto": agents may set themselves up in an environment (e.g. Claude removing old hooks). "opt-in": only if the user allows it. */
-	agentSetup: "auto" | "opt-in";
 }
 
 export interface HostAdapter {

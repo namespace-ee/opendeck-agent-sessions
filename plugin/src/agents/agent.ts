@@ -3,12 +3,6 @@
 import type { AgentSession } from "../core/types.ts";
 import type { HostAdapter } from "../hosts/host.ts";
 
-export interface SetupResult {
-	ok: boolean;
-	changed?: boolean;
-	error?: string;
-}
-
 /** Where a feed reports to. */
 export interface FeedSink {
 	/** The agent's full current session list in this environment. */
@@ -37,8 +31,6 @@ export interface AgentAdapter {
 	/** Longest gap between a healthy feed's heartbeats. The one source of this number: the adapter makes its feed
 	 *  keep to it, and the controller replaces a feed silent for 2 × this + 30 s. */
 	readonly heartbeatMs: number;
-	/** One-off, best-effort setup in an environment. The feed works without it. */
-	setup?(host: HostAdapter, env: string): Promise<SetupResult>;
 	start(host: HostAdapter, env: string, opts: FeedOptions, sink: FeedSink): Feed;
 	/** Command that attaches a terminal to one session, run in the environment. */
 	attachArgv(id: string): string[];

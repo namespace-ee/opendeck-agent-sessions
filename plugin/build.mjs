@@ -21,7 +21,7 @@ await build({
 });
 writeFileSync(join(out, "manifest.json"), readFileSync(join(here, "manifest.json"), "utf8").replaceAll("__PLUGIN_ID__", PLUGIN_ID));
 mkdirSync(join(out, "scripts"));
-for (const f of ["deck-watch.sh", "install-hooks.sh", "codex-proxy.sh"]) cpSync(join(here, "../watcher", f), join(out, "scripts", f));
+for (const f of ["deck-watch.sh", "codex-proxy.sh"]) cpSync(join(here, "../watcher", f), join(out, "scripts", f));
 cpSync(join(here, "icons"), join(out, "icons"), { recursive: true });
 cpSync(join(here, "pi"), join(out, "pi"), { recursive: true });
 console.log(out);

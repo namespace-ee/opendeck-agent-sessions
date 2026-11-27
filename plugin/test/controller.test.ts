@@ -31,7 +31,7 @@ function setup(
 	let persisted: Persisted = {};
 	const host: HostAdapter = {
 		id: "fh",
-		policy: { idleStop: opts.idleStop ?? true, agentSetup: "auto" },
+		policy: { idleStop: opts.idleStop ?? true },
 		list: async () => [{ name: "a", status: sbStatus, lastUsedAt: lastUsed }],
 		// Like `sbx inspect`: every live exec counts, our feeds included.
 		clients: opts.noClients ? undefined : async () => {
@@ -52,7 +52,6 @@ function setup(
 		id,
 		detectCmd: "true",
 		heartbeatMs: opts.heartbeatMs ?? 3 * MIN,
-		setup: async () => ({ ok: true }),
 		start: (_h, env, _o, sink) => {
 			started.push(env);
 			const w: FakeFeed = { agent: id, env, sink, alive: true, silent: false, onExit: (c) => { w.alive = false; sink.exit(c); } };

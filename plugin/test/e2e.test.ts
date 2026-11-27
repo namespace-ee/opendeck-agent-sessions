@@ -2,7 +2,7 @@
 // Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync, readlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,17 +37,11 @@ const logLines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split
 let od: FakeOpenDeck;
 let keys: string[];
 
-// Settings as an earlier version left them: one of the user's hooks next to ours.
-const userHook = { matcher: "", hooks: [{ type: "command", command: "echo mine" }] };
-const deckHook = { matcher: "", hooks: [{ type: "command", command: ": DECK_HOOK; exit 0" }] };
-mkdirSync(join(home, ".claude"), { recursive: true });
-writeFileSync(join(home, ".claude/settings.json"), JSON.stringify({ theme: "auto", hooks: { Stop: [userHook, deckHook], SessionEnd: [deckHook] } }));
-
 before(async () => {
 	setAgents([row("aaaa1111", 1000, "working"), row("bbbb2222", 2000, "blocked")]);
 	od = new FakeOpenDeck(pluginDir, UUID, {
 		...process.env,
-		HOME: home, // setup and the watcher run "inside the sandbox" = locally: keep them away from real settings
+		HOME: home, // the watcher runs "inside the sandbox" = locally: keep it away from the real ~/.claude
 		DECK_SBX: join(fake, "sbx"),
 		DECK_KONSOLE: join(fake, "konsole"),
 		DECK_QDBUS: join(fake, "qdbus6"),
@@ -66,12 +60,6 @@ after(async () => {
 		const m = /^konsole (\d+) /.exec(l);
 		if (m) try { process.kill(Number(m[1])); } catch { /* gone */ }
 	}
-});
-
-test("removes the nudge hooks earlier versions installed, keeps the user's", async () => {
-	const read = () => JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
-	await od.waitFor(() => !JSON.stringify(read()).includes("DECK_HOOK"), 8000, "hook removal"); // runs alongside the watcher
-	assert.deepEqual(read(), { theme: "auto", hooks: { Stop: [userHook] } });
 });
 
 test("first snapshot fills keys in sort order, the rest stay empty", async () => {

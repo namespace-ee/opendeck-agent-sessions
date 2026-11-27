@@ -7,7 +7,7 @@
 #
 # When to read `claude agents` (~0.24 s CPU per read): a small Node notifier (inotify through fs.watch)
 # watches the files that list is built from, and nudges the loop below only when one of them changed in
-# a way that matters (see NOTIFY). No hooks, no polling. Without Node, or if the notifier dies, the
+# a way that matters (see NOTIFY), no polling. Without Node, or if the notifier dies, the
 # watcher falls back to reading every REFRESH seconds.
 set -u
 REFRESH="${DECK_REFRESH:-180}"    # heartbeat interval; also the read interval when there is no notifier
@@ -23,10 +23,6 @@ own_dir=""
 if [ -n "${DECK_FIFO:-}" ]; then FIFO=$DECK_FIFO; else own_dir=$(mktemp -d); FIFO=$own_dir/nudge; fi
 [ -p "$FIFO" ] || { rm -f "$FIFO"; mkfifo -m 600 "$FIFO"; }
 exec 3<>"$FIFO" # held open read-write: writers never block while we live
-# Earlier versions nudged through hooks at this fixed path. Remove it so leftover hooks find no FIFO and
-# skip at once (with a FIFO nobody reads, each would wait out its 1 s timeout).
-legacy=/tmp/deck-watch-$(id -u).fifo
-[ "$FIFO" != "$legacy" ] && [ -p "$legacy" ] && rm -f "$legacy"
 
 # The notifier. Started below with fd 3 (the FIFO) to write nudges to and the plugin's pipe as stdin.
 # Files `claude agents` is built from (Claude Code 2.1.33x):

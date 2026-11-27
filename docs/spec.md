@@ -52,7 +52,7 @@ laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
   that list is built from (`daemon/roster.json`, `jobs/<id>/state.json`, `sessions/<pid>.json`),
   ignores fields that churn while a session works, and nudges a read 0.1 s after a change. A safety
   read runs every 30 min; without Node, it reads every 180 s. Each read costs about 0.24 s CPU. Plain
-  `--json` drops `stopped` sessions. Hooks of earlier versions (`DECK_HOOK`) are removed on connect.
+  `--json` drops `stopped` sessions.
 - **Codex feed** (`watcher/codex-proxy.sh`, `agents/codex.ts`): waits for the Codex daemon (a socket
   check every 2 s; `codex` starts the daemon, the deck never does), then `codex app-server proxy` relays
   its socket (WebSocket, JSON-RPC). A ping every 15 s ends the proxy when the daemon is gone, which it

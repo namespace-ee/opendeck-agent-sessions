@@ -1,6 +1,6 @@
 #!/bin/bash
 # End-to-end check inside a sandbox: one real bg session -> watcher output, then its removal.
-# No hooks: every change has to reach the watcher through its file notifier (refresh is 600 s).
+# Every change has to reach the watcher through its file notifier (refresh is 600 s).
 # Usage (from a trusted workspace dir): watcher/test/e2e-local.sh
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)

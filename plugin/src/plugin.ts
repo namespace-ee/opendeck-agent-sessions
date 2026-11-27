@@ -21,7 +21,6 @@ const hosts = [new SbxHost(process.env.DECK_SBX ?? "sbx")];
 const agents = [
 	new ClaudeAgent({
 		watcher: readFileSync(join(root, "scripts/deck-watch.sh"), "utf8"),
-		installHooks: readFileSync(join(root, "scripts/install-hooks.sh"), "utf8"),
 	}),
 	new CodexAgent({
 		script: readFileSync(join(root, "scripts/codex-proxy.sh"), "utf8"),

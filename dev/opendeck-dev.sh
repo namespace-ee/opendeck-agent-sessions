@@ -1,7 +1,6 @@
 #!/bin/bash
 # Dev only: (re)start OpenDeck in the headless session with the plugin linked in, against local
-# Claude sessions through the fake sbx (real claude), fake konsole/qdbus6. Hooks go to a throwaway
-# settings file, never the real ~/.claude/settings.json.
+# Claude sessions through the fake sbx (real claude), fake konsole/qdbus6.
 # Usage: dev/opendeck-dev.sh   (run dev/headless-session.sh start first)
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,8 +15,7 @@ cp -r "$repo/plugin/dist/$uuid" ~/.config/opendeck/plugins/$uuid
 
 [ -f "$D/opendeck.pid" ] && kill "$(cat "$D/opendeck.pid")" 2>/dev/null; sleep 1
 export DECK_SBX="$here/fake/sbx" DECK_FAKE_REAL_CLAUDE=1 DECK_KONSOLE="$here/fake/konsole" DECK_QDBUS="$here/fake/qdbus6"
-export DECK_FAKE_LOG="$D/fake.log" CLAUDE_SETTINGS="$D/claude-settings.json"
+export DECK_FAKE_LOG="$D/fake.log"
 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 nohup opendeck > "$D/opendeck.log" 2>&1 &
 echo $! > "$D/opendeck.pid"
 "$repo/tools/virtual-deck.sh" up
-echo "hooks file for test sessions: $CLAUDE_SETTINGS  (claude --bg --settings \"$CLAUDE_SETTINGS\" ...)"
