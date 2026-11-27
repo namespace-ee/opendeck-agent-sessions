@@ -1,24 +1,34 @@
-// Codex agent. Feed: `codex app-server proxy` relays the daemon's control socket over stdio; the socket speaks
-// WebSocket carrying JSON-RPC. The feed reads loaded threads, then follows the broadcast status notifications.
+// Codex agent. Feed: watcher/codex-proxy.sh, sent as `bash -c <script>` into the environment, waits until the
+// Codex daemon is up (it never starts one: no daemon, no sessions), then becomes `codex app-server proxy`, which
+// relays the daemon's control socket over stdio; the socket speaks WebSocket carrying JSON-RPC. The feed reads
+// loaded threads, then follows the broadcast status notifications.
 // No setup: nothing is installed in the environment. Attach: `codex resume <id> --remote unix://`
 // (reloads an unloaded thread; closing the window leaves the thread running).
 import { randomBytes } from "node:crypto";
-import { CodexModel, type ThreadInfo } from "../core/codex.ts";
+import { CodexModel, FeedPreamble, type ThreadInfo } from "../core/codex.ts";
 import { RpcClient } from "../core/jsonrpc.ts";
 import { OP, WsDecoder, encodeFrame, upgradeRequest } from "../core/wsframe.ts";
 import type { HostAdapter } from "../hosts/host.ts";
 import type { Proc } from "../sys/proc.ts";
 import type { AgentAdapter, Feed, FeedOptions, FeedSink } from "./agent.ts";
 
-/** Starts the daemon if no TUI has yet (idempotent, ~0.35 s), then relays its socket. */
-const PROXY_CMD = "codex app-server daemon start >/dev/null 2>&1; exec codex app-server proxy";
-
 export interface CodexOptions {
+	/** watcher/codex-proxy.sh */
+	script: string;
 	/** clientInfo.version sent at initialize. */
 	clientVersion: string;
-	/** Re-list loaded threads and send a heartbeat this often (default 180 s, the deck's feed refresh). */
+	/** Re-list loaded threads and send a heartbeat this often (default 180 s, the deck's feed refresh). While
+	 *  the script waits for the daemon it prints a line this often instead. Passed as DECK_REFRESH, whole seconds. */
 	refreshMs?: number;
+	/** Send a WebSocket ping this often (default 15 s). The proxy doesn't notice its daemon going away (killed,
+	 *  stopped, restarted by its self-update) until the client next writes; then it exits, and the feed restarts. */
+	pingMs?: number;
 }
+
+const WAITING: Record<string, string> = {
+	none: "waiting for the Codex daemon (no socket: no Codex session has started)",
+	down: "waiting for the Codex daemon (its socket is left over; nothing answers)",
+};
 
 export class CodexAgent implements AgentAdapter {
 	readonly id = "codex";
@@ -28,11 +38,12 @@ export class CodexAgent implements AgentAdapter {
 
 	constructor(opts: CodexOptions) {
 		this.opts = opts;
-		this.heartbeatMs = opts.refreshMs ?? 180_000;
+		this.heartbeatMs = Math.max(1, Math.round((opts.refreshMs ?? 180_000) / 1000)) * 1000;
 	}
 
 	start(host: HostAdapter, env: string, opts: FeedOptions, sink: FeedSink): Feed {
-		return new CodexFeed(host.spawn(env, ["sh", "-c", PROXY_CMD]), sink, opts, this.opts, this.heartbeatMs);
+		const p = host.spawn(env, ["env", `DECK_REFRESH=${this.heartbeatMs / 1000}`, "bash", "-c", this.opts.script]);
+		return new CodexFeed(p, sink, opts, this.opts, this.heartbeatMs);
 	}
 
 	attachArgv(id: string): string[] {
@@ -41,10 +52,14 @@ export class CodexAgent implements AgentAdapter {
 }
 
 class CodexFeed implements Feed {
+	private readonly pre = new FeedPreamble();
 	private readonly dec = new WsDecoder();
+	/** Last `deck-wait` reason, so a wait that lasts is logged once. */
+	private waitingFor = "";
 	private readonly rpc: RpcClient;
 	private readonly model: CodexModel;
 	private timer: ReturnType<typeof setInterval> | undefined;
+	private pinger: ReturnType<typeof setInterval> | undefined;
 	private last = "";
 	private refreshing = false;
 	private ended = false;
@@ -64,16 +79,21 @@ class CodexFeed implements Feed {
 		p.stdout.on("data", (d: Buffer) => this.onData(d));
 		p.onExit((code) => {
 			this.ended = true;
-			if (this.timer) clearInterval(this.timer);
+			this.clearTimers();
 			this.rpc.failAll("feed ended");
 			sink.exit(code);
 		});
-		p.stdin.write(upgradeRequest(randomBytes(16).toString("base64")));
+		// The upgrade goes out once the script says the daemon is up (onData): until then it reads stdin for EOF.
 	}
 
 	stop(): void {
-		if (this.timer) clearInterval(this.timer);
+		this.clearTimers();
 		this.p.stop(); // the proxy reads EOF and exits
+	}
+
+	private clearTimers(): void {
+		if (this.timer) clearInterval(this.timer);
+		if (this.pinger) clearInterval(this.pinger);
 	}
 
 	private write(op: number, payload: Buffer): void {
@@ -81,9 +101,27 @@ class CodexFeed implements Feed {
 	}
 
 	private onData(d: Buffer): void {
+		const { lines, rest } = this.pre.push(d);
+		for (const l of lines) {
+			if (l.t === "wait") {
+				this.sink.heartbeat(); // the script prints a wait line every heartbeat interval
+				if (l.why !== this.waitingFor) this.sink.log(WAITING[l.why] ?? `waiting for the Codex daemon (${l.why})`);
+				this.waitingFor = l.why;
+			} else if (l.t === "ready") {
+				this.p.stdin.write(upgradeRequest(randomBytes(16).toString("base64")));
+			} else if (l.t === "error") this.sink.log(`codex-proxy: ${l.msg}`);
+			else if (l.line.trim()) this.sink.log(`codex-proxy: ${l.line.slice(0, 200)}`);
+		}
+		if (rest?.length) this.onProxyData(rest);
+	}
+
+	private onProxyData(d: Buffer): void {
 		for (const ev of this.dec.push(d)) {
-			if (ev.t === "open") void this.boot();
-			else if (ev.t === "text") this.onText(ev.data);
+			if (ev.t === "open") {
+				this.pinger = setInterval(() => this.write(OP.ping, Buffer.alloc(0)), this.cfg.pingMs ?? 15_000);
+				this.pinger.unref?.();
+				void this.boot();
+			} else if (ev.t === "text") this.onText(ev.data);
 			else if (ev.t === "ping") this.write(OP.pong, ev.data);
 			else if (ev.t === "close") this.fail("daemon closed the connection");
 			else if (ev.t === "error") this.fail(ev.msg);

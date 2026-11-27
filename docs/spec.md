@@ -53,8 +53,16 @@ laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
   ignores fields that churn while a session works, and nudges a read 0.1 s after a change. A safety
   read runs every 30 min; without Node, it reads every 180 s. Each read costs about 0.24 s CPU. Plain
   `--json` drops `stopped` sessions. Hooks of earlier versions (`DECK_HOOK`) are removed on connect.
-- **Codex feed** (`agents/codex.ts`): `codex app-server daemon start; exec codex app-server proxy`
-  relays the daemon's socket (WebSocket, JSON-RPC). The daemon broadcasts `thread/started`,
+- **Codex feed** (`watcher/codex-proxy.sh`, sent as `bash -c`; `agents/codex.ts`): waits until the
+  Codex daemon is up, then `exec codex app-server proxy` relays its socket (WebSocket, JSON-RPC). It
+  never starts the daemon: every interactive Codex session runs in it and `codex` starts it, so with no
+  daemon there is nothing to show. Waiting forks nothing: a socket test every 2 s, with `read -t` on
+  stdin as the sleep, so a killed plugin still ends it at once. A socket can outlive its daemon (killed
+  with its sandbox): a new one is probed with `codex app-server daemon version` (~0.25 s CPU), a dead
+  one again every 180 s. Meanwhile the script prints `deck-wait …` lines (the heartbeat); it prints
+  `deck-ready` before the proxy takes over, and only then does the plugin send its WebSocket upgrade.
+  The proxy notices its daemon going away (killed, restarted by its self-update) only on a write, so the
+  feed sends a WebSocket ping every 15 s. The daemon broadcasts `thread/started`,
   `thread/status/changed` and `thread/closed` to every client, never approval requests. It lists
   `thread/loaded/list` every 180 s. The daemon unloads a finished thread 60 s after its last client
   leaves, so the feed keeps it as done/failed for X. Details: `research/codex.md`.
@@ -131,7 +139,8 @@ Tested live with Claude Code 2.1.332, Codex CLI 0.172.0, sbx v0.50.0, Plasma/KWi
 - Sessions of both agents keep running with no client; 3 concurrent long-lived execs work.
 - `claude agents --json --all` through `sbx exec`: 0.72 s.
 - Codex: broadcast status events, `waitingOnApproval` survives the client leaving, `resume` re-delivers a
-  pending approval, unload after exactly 60 s.
+  pending approval, unload after exactly 60 s. `codex` starts the daemon itself, from no socket and from
+  a dead one; the feed waits for it and reconnects after a killed daemon without a retry loop.
 - KWin window `pid` equals the `konsole --separate` PID; the KWin script raises it over a focused
   browser with keyboard focus; D-Bus titles and `demandsAttention` work.
 

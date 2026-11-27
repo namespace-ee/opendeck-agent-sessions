@@ -166,3 +166,39 @@ export class CodexModel {
 		t.closedAt = null; // loaded (again)
 	}
 }
+
+/** One line watcher/codex-proxy.sh prints before the proxy takes over its stdout. */
+export type PreambleLine = { t: "wait"; why: string } | { t: "ready" } | { t: "error"; msg: string } | { t: "other"; line: string };
+
+export function parsePreambleLine(line: string): PreambleLine {
+	if (line === "deck-ready") return { t: "ready" };
+	const m = /^deck-(wait|error) ?(.*)$/.exec(line);
+	if (m) return m[1] === "wait" ? { t: "wait", why: m[2] } : { t: "error", msg: m[2] };
+	return { t: "other", line };
+}
+
+/** Splits the script's line preamble from the proxy's bytes, which follow `deck-ready`. Pure: bytes in. */
+export class FeedPreamble {
+	private buf = Buffer.alloc(0);
+	private done = false;
+
+	/** Lines this chunk completed. Once `ready` is among them, `rest` holds the bytes after it (the proxy's),
+	 *  and every later chunk is passed through as `rest`. */
+	push(chunk: Uint8Array): { lines: PreambleLine[]; rest?: Buffer } {
+		if (this.done) return { lines: [], rest: Buffer.from(chunk) };
+		this.buf = Buffer.concat([this.buf, chunk]);
+		const lines: PreambleLine[] = [];
+		for (let nl = this.buf.indexOf(10); nl >= 0; nl = this.buf.indexOf(10)) {
+			const l = parsePreambleLine(this.buf.subarray(0, nl).toString("utf8").replace(/\r$/, ""));
+			this.buf = this.buf.subarray(nl + 1);
+			lines.push(l);
+			if (l.t === "ready") {
+				this.done = true;
+				const rest = this.buf;
+				this.buf = Buffer.alloc(0);
+				return { lines, rest };
+			}
+		}
+		return { lines };
+	}
+}

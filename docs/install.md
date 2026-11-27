@@ -32,10 +32,11 @@ are installed (one `sbx exec`, again after the sandbox restarts) and starts a fe
   reads the list every 3 minutes. Background sessions (`claude --bg`) get keys. Earlier versions
   installed nudge hooks (tagged `DECK_HOOK`) into `settings.json`; the plugin now removes them and
   keeps everything else.
-- **Codex:** installs nothing. It starts the Codex daemon if no Codex session has yet and follows it
-  through `sbx exec -i <sandbox> sh -c '… codex app-server proxy'`. Every interactive Codex session
-  lives in that daemon, so every one gets a key: start `codex` in the sandbox and close the terminal
-  whenever you like; the session keeps running.
+- **Codex:** installs and starts nothing. Every interactive Codex session lives in Codex's own daemon,
+  which `codex` starts. The plugin waits for it (`sbx exec -i <sandbox> bash -c …`, a socket check every
+  2 s) and then follows it through `codex app-server proxy`, so every session gets a key: start `codex`
+  in the sandbox and close the terminal whenever you like; the session keeps running. Until the first
+  `codex` in a sandbox, the log says `waiting for the Codex daemon`.
 
 Each session that is working or blocked gets a key. A session that is already done, failed or stopped
 when first seen gets no key (its finish time is unknown); it gets one if it works again. A session keeps
