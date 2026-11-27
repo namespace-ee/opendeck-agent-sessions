@@ -10,6 +10,8 @@ export interface HostPolicy {
 
 export interface HostAdapter {
 	readonly id: string;
+	/** In the settings panel, where each host can be turned on and off. */
+	readonly name: string;
 	readonly policy: HostPolicy;
 	/** The host's environments. Throws on failure, so the caller can keep the last good list. */
 	list(): Promise<EnvInfo[]>;

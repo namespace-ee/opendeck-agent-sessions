@@ -43,6 +43,19 @@ forgets a finished session a minute after its last window closes; the plugin kee
 Key colours: blue = working, yellow = blocked (waiting for an approval or an answer), green = done,
 red = failed, dark red = stopped, grey = offline.
 
+## This computer's sessions
+
+The plugin also follows Claude Code and Codex on this computer, as one more environment called `local`,
+with the same keys, colours and presses. A short press opens `claude attach <id>` or
+`codex resume <id> --remote unix://` directly, without sbx. It needs sbx for nothing: without it, only
+local sessions show. It runs one watcher (and, while a Codex daemon runs, `codex app-server proxy`) as
+child processes of the plugin; they end with it, and are never stopped for idleness.
+
+- **Agent not found** (log: `local/local: agents claude=absent`): OpenDeck started from the desktop may not
+  have your shell's `PATH`. The plugin adds `~/.local/bin`, `~/.npm-global/bin`, `~/bin` and
+  `/usr/local/bin`; for an agent installed elsewhere, link it into `~/.local/bin`.
+- **Turn it off:** in the settings panel, untick **This computer** under *Show sessions from*.
+
 ## Sandbox lifetime
 
 A sandbox stops about 30 s after its last `sbx exec` ends, and the plugin's watcher is an exec too (and the
@@ -87,9 +100,14 @@ Click any Agent session key; the panel below the deck has:
 
 | Setting | Default | Range |
 |---|---|---|
+| Show sessions from: Docker sandboxes (sbx) | on | on/off |
+| Show sessions from: This computer | on | on/off |
 | Free key after (X), minutes | 30 | 1–1440 |
 | Look for sandboxes every, seconds | 30 | 10–600 |
 | Long press after, ms | 600 | 200–3000 |
+
+Turning a source off frees its sessions' keys at once and stops following it (for sbx: no `sbx` call at
+all, so its sandboxes can sleep); windows already open stay. Turned back on, it is followed again at once.
 
 Changes apply at once and are saved in
 `~/.config/opendeck/settings/dev.opendeck-agent-sessions.sdPlugin.json` (with the plugin's memory of

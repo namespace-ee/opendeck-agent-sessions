@@ -20,25 +20,44 @@ export interface Settings {
 	lsIntervalSeconds: number;
 	/** Not in spec (default, to confirm): hold at least this long for a long press. */
 	longPressMs: number;
+	/** Host id → on/off (settings panel). A host missing from it is on. */
+	hosts: Record<string, boolean>;
 }
-export const DEFAULT_SETTINGS: Settings = { timeoutMinutes: 30, lsIntervalSeconds: 30, longPressMs: 600 };
+export const DEFAULT_SETTINGS: Settings = { timeoutMinutes: 30, lsIntervalSeconds: 30, longPressMs: 600, hosts: {} };
 
-/** Allowed range per setting (the settings panel uses the same limits). */
-export const SETTING_LIMITS: Record<keyof Settings, [number, number]> = {
+type NumericSetting = Exclude<keyof Settings, "hosts">;
+
+/** Allowed range per numeric setting (the settings panel uses the same limits). */
+export const SETTING_LIMITS: Record<NumericSetting, [number, number]> = {
 	timeoutMinutes: [1, 1440],
 	lsIntervalSeconds: [10, 600],
 	longPressMs: [200, 3000],
 };
 
-/** Keeps known keys with an integer value inside its range; returns the clean part and what was rejected. */
-export function validateSettings(input: unknown): { ok: Partial<Settings>; rejected: string[] } {
+/** Keeps known numeric keys with an integer value inside its range, and booleans for known host ids (others are
+ *  dropped); returns the clean part and what was rejected. */
+export function validateSettings(input: unknown, hostIds: readonly string[]): { ok: Partial<Settings>; rejected: string[] } {
 	const ok: Partial<Settings> = {};
 	const rejected: string[] = [];
 	if (!input || typeof input !== "object") return { ok, rejected };
 	for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
-		const lim = SETTING_LIMITS[k as keyof Settings];
+		if (k === "hosts") {
+			if (!v || typeof v !== "object" || Array.isArray(v)) {
+				rejected.push("hosts must map host ids to true/false");
+				continue;
+			}
+			const hosts: Record<string, boolean> = {};
+			for (const [id, on] of Object.entries(v as Record<string, unknown>)) {
+				if (!hostIds.includes(id)) continue;
+				if (typeof on === "boolean") hosts[id] = on;
+				else rejected.push(`hosts.${id} must be true or false`);
+			}
+			ok.hosts = hosts;
+			continue;
+		}
+		const lim = SETTING_LIMITS[k as NumericSetting];
 		if (!lim) continue;
-		if (typeof v === "number" && Number.isInteger(v) && v >= lim[0] && v <= lim[1]) ok[k as keyof Settings] = v;
+		if (typeof v === "number" && Number.isInteger(v) && v >= lim[0] && v <= lim[1]) ok[k as NumericSetting] = v;
 		else rejected.push(`${k} must be ${lim[0]}–${lim[1]}`);
 	}
 	return { ok, rejected };
@@ -153,13 +172,13 @@ export class Controller {
 
 	/** Called once global settings arrive (or with {} if there are none). */
 	load(p: Persisted): void {
-		this.slots = p.slots ?? {};
 		this.windows = p.windows ?? {};
-		this.settings = { ...DEFAULT_SETTINGS, ...validateSettings(p.settings).ok };
+		this.settings = this.merge(DEFAULT_SETTINGS, validateSettings(p.settings, this.hostIds()).ok);
+		this.slots = this.withoutDisabledHosts(p.slots ?? {}); // a disabled host's keys must never show, nor attach
 		this.ready = true;
 		this.d.log(
 			`started: ${this.keys.size} key(s) placed, ${Object.keys(this.slots).length} remembered session(s); ` +
-				`hosts ${this.d.hosts.map((h) => h.id).join(", ")}, agents ${this.d.agents.map((a) => a.id).join(", ")}, ui ${this.d.ui.id}; ` +
+				`hosts ${this.d.hosts.map((h) => `${h.id}${this.isEnabled(h.id) ? "" : " (off)"}`).join(", ")}, agents ${this.d.agents.map((a) => a.id).join(", ")}, ui ${this.d.ui.id}; ` +
 				`X=${this.settings.timeoutMinutes} min, list every ${this.settings.lsIntervalSeconds} s, long press ${this.settings.longPressMs} ms`,
 		);
 		this.update(); // draw the keys at once (empty or remembered sessions shown offline): don't wait for the hosts
@@ -168,16 +187,50 @@ export class Controller {
 		this.timer.unref?.();
 	}
 
+	/** Every known host is in `hosts`, on or off, so the panel needs no defaults of its own. */
 	getSettings(): Settings {
-		return { ...this.settings };
+		return { ...this.settings, hosts: Object.fromEntries(this.hostIds().map((id) => [id, this.isEnabled(id)])) };
 	}
 
-	/** From the settings panel. Applies at once (timeouts, list interval, long press) and saves. */
+	/** The hosts the settings panel offers to turn on and off. */
+	hostChoices(): Array<{ id: string; name: string }> {
+		return this.d.hosts.map((h) => ({ id: h.id, name: h.name }));
+	}
+
+	private hostIds(): string[] {
+		return this.d.hosts.map((h) => h.id);
+	}
+
+	private isEnabled(id: string): boolean {
+		return this.settings.hosts[id] !== false;
+	}
+
+	/** Settings with `next` applied; hosts merge one by one (the panel sends only the one it changed). */
+	private merge(base: Settings, next: Partial<Settings>): Settings {
+		return { ...base, ...next, hosts: { ...base.hosts, ...next.hosts } };
+	}
+
+	private withoutDisabledHosts(slots: SlotMap): SlotMap {
+		return Object.fromEntries(Object.entries(slots).filter(([, e]) => this.isEnabled(e.host)));
+	}
+
+	/** From the settings panel. Applies at once (timeouts, list interval, long press, hosts) and saves. */
 	updateSettings(input: unknown): { settings: Settings; error?: string } {
-		const { ok, rejected } = validateSettings(input);
+		const { ok, rejected } = validateSettings(input, this.hostIds());
 		const before = this.settings.lsIntervalSeconds;
-		this.settings = { ...this.settings, ...ok };
+		const wasOn = new Map(this.hostIds().map((id) => [id, this.isEnabled(id)]));
+		this.settings = this.merge(this.settings, ok);
 		if (Object.keys(ok).length) this.d.log(`settings: ${JSON.stringify(ok)}`);
+		let turnedOn = false;
+		for (const h of this.d.hosts) {
+			const on = this.isEnabled(h.id);
+			if (on === wasOn.get(h.id)) continue;
+			this.d.log(`${h.id}: turned ${on ? "on" : "off"}`);
+			if (on) turnedOn = true;
+			else this.disableHost(h);
+		}
+		// A round in progress may have started before the change: run a fresh one after it.
+		if (this.ready && turnedOn) void this.tick().then(() => this.tick());
 		if (this.ready && this.settings.lsIntervalSeconds !== before) {
 			if (this.timer) clearInterval(this.timer);
 			this.timer = setInterval(() => void this.tick(), this.settings.lsIntervalSeconds * 1000);
@@ -186,6 +239,33 @@ export class Controller {
 		this.update(); // a shorter X frees keys now
 		this.save();
 		return { settings: this.getSettings(), error: rejected.length ? rejected.join("; ") : undefined };
+	}
+
+	/** Turned off in the panel: let go of its environments for good and free its sessions' keys at once. Attach
+	 *  windows already open are the user's: they stay, only no longer followed. */
+	private disableHost(host: HostAdapter): void {
+		for (const [k, env] of this.envs) {
+			if (env.host !== host) continue;
+			this.stopEnv(env);
+			this.envs.delete(k);
+		}
+		this.lastLsSummary.delete(host.id);
+		this.slots = this.withoutDisabledHosts(this.slots);
+	}
+
+	/** Stops an environment's watcher and channels on purpose (idle stop, host turned off): no restart follows. */
+	private stopEnv(env: Env): void {
+		for (const r of env.agents) r.state = undefined; // nothing reopens while they all end
+		if (env.watcher) {
+			env.watcher.stopping = true;
+			env.watcher.proc.stop();
+		}
+		for (const r of env.agents) this.closeChannel(r);
+	}
+
+	/** Still one of ours: not let go of (host turned off) while we were waiting on something. */
+	private current(env: Env): boolean {
+		return this.envs.get(envKey(env)) === env;
 	}
 
 	stop(): void {
@@ -384,7 +464,7 @@ export class Controller {
 
 	private async round(): Promise<void> {
 		await this.d.ui.refresh().catch((err) => this.d.log(`window refresh failed: ${String(err)}`));
-		await Promise.all(this.d.hosts.map((h) => this.listHost(h)));
+		await Promise.all(this.d.hosts.filter((h) => this.isEnabled(h.id)).map((h) => this.listHost(h)));
 		await Promise.all([...this.envs.values()].map((e) => this.lifetime(e)));
 		this.update();
 	}
@@ -418,12 +498,7 @@ export class Controller {
 			if (!env.watcher && (env.watcherExitedAt === null || now - env.watcherExitedAt >= RESTART_BACKOFF_MS)) this.startWatcher(env);
 			for (const r of env.agents) this.openChannel(env, r);
 		} else if (d.action === "idle") {
-			for (const r of env.agents) r.state = undefined; // nothing reopens while they all end
-			if (env.watcher) {
-				env.watcher.stopping = true;
-				env.watcher.proc.stop();
-			}
-			for (const r of env.agents) this.closeChannel(r);
+			this.stopEnv(env);
 		}
 	}
 
@@ -437,6 +512,7 @@ export class Controller {
 			this.lastLsSummary.set(host.id, msg);
 			return;
 		}
+		if (!this.isEnabled(host.id)) return; // turned off while it listed
 		const summary = list.map((s) => `${s.name}=${s.status}`).join(", ") || "none";
 		if (summary !== this.lastLsSummary.get(host.id)) {
 			this.d.log(`${host.id}: ${summary}`);
@@ -471,6 +547,7 @@ export class Controller {
 
 	/** The environment watcher: every agent's fragment, then watcher/env.sh, as one long-lived command. */
 	private startWatcher(env: Env): void {
+		if (!this.current(env)) return;
 		const script = watcherScript(
 			this.d.agents.map((a) => a.fragment),
 			this.d.watcher,
@@ -557,7 +634,7 @@ export class Controller {
 	/** Opens a stream agent's channel if its watcher reports it up and none is open (after a backoff if one ended). */
 	private openChannel(env: Env, r: AgentRun): void {
 		const agent = r.agent;
-		if (agent.kind !== "stream" || !env.watcher || r.state !== "up" || r.channel) return;
+		if (agent.kind !== "stream" || !this.current(env) || !env.watcher || r.state !== "up" || r.channel) return;
 		const now = this.d.now();
 		if (r.channelExitedAt !== null && now - r.channelExitedAt < channelBackoffMs(r)) return;
 		this.d.log(`${r.key}: opening channel`);

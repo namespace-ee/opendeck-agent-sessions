@@ -49,7 +49,7 @@ before(async () => {
 		DECK_FAKE_LOG: log,
 		DECK_FIFO: fifo,
 		DECK_DEBOUNCE: "0.05",
-	});
+	}, { settings: { hosts: { local: false } } }); // sandbox sessions only (local ones: e2e-local.test.ts)
 	await od.start();
 	keys = od.placeGrid(2, 5);
 });
@@ -198,7 +198,11 @@ test("settings panel: shows current settings, saves a change, rejects out-of-ran
 	const toPI = () => od.sent.filter((m) => m.event === "sendToPropertyInspector");
 	od.send({ event: "propertyInspectorDidAppear", action: od.actionUUID, context: "k00", device: "vd" });
 	await od.waitFor(() => toPI().length >= 1, 3000, "settings to the panel");
-	assert.deepEqual(toPI()[0].payload, { type: "settings", settings: { timeoutMinutes: 30, lsIntervalSeconds: 30, longPressMs: 600 } });
+	assert.deepEqual(toPI()[0].payload, {
+		type: "settings",
+		settings: { timeoutMinutes: 30, lsIntervalSeconds: 30, longPressMs: 600, hosts: { sbx: true, local: false } },
+		hosts: [{ id: "sbx", name: "Docker sandboxes (sbx)" }, { id: "local", name: "This computer" }],
+	});
 	assert.equal(toPI()[0].context, "k00");
 
 	od.send({ event: "sendToPlugin", action: od.actionUUID, context: "k00", payload: { type: "set", settings: { timeoutMinutes: 5 } } });

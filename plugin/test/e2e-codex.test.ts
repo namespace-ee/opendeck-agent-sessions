@@ -66,7 +66,7 @@ before(async () => {
 		DECK_FIFO: join(tmp, "claude-watch.fifo"),
 		DECK_POLL: "0.1",
 		DECK_CODEX_PING_MS: "300",
-	});
+	}, { settings: { hosts: { local: false } } }); // sandbox sessions only
 	await od.start();
 	od.placeGrid(1, 4);
 });
