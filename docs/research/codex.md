@@ -33,7 +33,7 @@ Since 0.157, every interactive Codex session runs in a shared **app-server daemo
 ## Daemon lifecycle (2026-11-27)
 
 Measured against Codex CLI 0.172.0 in a throwaway `CODEX_HOME`, for the feed's wait
-(`watcher/codex-proxy.sh`). Scripts: `docs/experiments/codex/daemon-lifecycle.sh`.
+(`watcher/codex.sh`). Scripts: `docs/experiments/codex/daemon-lifecycle.sh`.
 
 | # | Question | Answer |
 |---|---|---|

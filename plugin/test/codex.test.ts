@@ -149,7 +149,7 @@ test("ws: a refused upgrade is an error; client frames are masked with 16- and 6
 	assert.match(upgradeRequest("k=="), /^GET \/ HTTP\/1\.1\r\n[\s\S]*Sec-WebSocket-Key: k==\r\n[\s\S]*\r\n\r\n$/);
 });
 
-// ── codex-proxy.sh preamble ──
+// ── watcher preamble ──
 
 test("preamble: wait/error lines in any chunking, then ready; the proxy's bytes after it pass through untouched", () => {
 	const p = new FeedPreamble();

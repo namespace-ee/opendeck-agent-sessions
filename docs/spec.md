@@ -47,13 +47,13 @@ laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
 - **Feeds:** a long-lived `sbx exec -i`, started right after `sbx ls` reports `running`. It ends when its
   stdin (the plugin's pipe) closes, so a killed plugin leaves nothing awake. Each feed sends snapshots and
   a heartbeat at least every 180 s; one silent for 2 × that + 30 s is replaced, after a 5 s backoff.
-- **Claude feed** (`watcher/deck-watch.sh`, sent as `bash -c`): prints `claude agents --json --all`,
+- **Claude feed** (`watcher/claude.sh`, sent as `bash -c`): prints `claude agents --json --all`,
   filtered to `kind == "background"`, when it changes. A small Node notifier (inotify) watches the files
   that list is built from (`daemon/roster.json`, `jobs/<id>/state.json`, `sessions/<pid>.json`),
   ignores fields that churn while a session works, and nudges a read 0.1 s after a change. A safety
   read runs every 30 min; without Node, it reads every 180 s. Each read costs about 0.24 s CPU. Plain
   `--json` drops `stopped` sessions.
-- **Codex feed** (`watcher/codex-proxy.sh`, `agents/codex.ts`): waits for the Codex daemon (a socket
+- **Codex feed** (`watcher/codex.sh`, sent as `bash -c`): waits for the Codex daemon (a socket
   check every 2 s; `codex` starts the daemon, the deck never does), then `codex app-server proxy` relays
   its socket (WebSocket, JSON-RPC). A ping every 15 s ends the proxy when the daemon is gone, which it
   otherwise doesn't notice. The daemon broadcasts `thread/started`,

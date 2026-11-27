@@ -1,9 +1,9 @@
 #!/bin/bash
-# codex-proxy.sh against the fake codex and daemon (dev/fake). Needs node.
+# watcher/codex.sh against the fake codex and daemon (dev/fake). Needs node.
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 FAKE=$(cd "$HERE/../dev/fake" && pwd)
-command -v node >/dev/null || { echo "codex-proxy: SKIP (no node)"; exit 0; }
+command -v node >/dev/null || { echo "codex: SKIP (no node)"; exit 0; }
 T=$(mktemp -d); OUT=$T/out; LOG=$T/codex.log
 export CODEX_HOME=$T/codex DECK_FAKE_LOG=$LOG PATH="$FAKE:$PATH" DECK_POLL=0.1
 SOCK=$CODEX_HOME/app-server-control/app-server-control.sock
@@ -21,7 +21,7 @@ daemon_kill() { kill -9 "$DP"; wait "$DP" 2>/dev/null; DP=""; }
 start() {
 	[ -n "$SP" ] && kill "$SP" 2>/dev/null
 	rm -f "$T/in"; mkfifo "$T/in"; : > "$OUT"; : > "$LOG"
-	env DECK_REFRESH="${1:-600}" bash -c "$(cat "$HERE/codex-proxy.sh")" < "$T/in" > "$OUT" 2>&1 & SP=$!
+	env DECK_REFRESH="${1:-600}" bash -c "$(cat "$HERE/codex.sh")" < "$T/in" > "$OUT" 2>&1 & SP=$!
 	exec 5> "$T/in"
 }
 alive() { kill -0 "$SP" 2>/dev/null; }
@@ -80,4 +80,4 @@ sleep 0.5
 check "clean stop: socket removed, says 'none'" "$([ -S "$SOCK" ] && echo socket || echo nosocket) $(waits none)" "nosocket 1"
 exec 5>&-; until_ '! alive'
 
-[ $fail = 0 ] && echo "codex-proxy: pass" || { echo "codex-proxy: FAIL"; exit 1; }
+[ $fail = 0 ] && echo "codex: pass" || { echo "codex: FAIL"; exit 1; }

@@ -167,7 +167,7 @@ export class CodexModel {
 	}
 }
 
-/** A line watcher/codex-proxy.sh prints before the proxy takes over. */
+/** A line watcher/codex.sh prints before the proxy takes over. */
 export type PreambleLine = { t: "wait"; why: string } | { t: "ready" } | { t: "error"; msg: string } | { t: "other"; line: string };
 
 export function parsePreambleLine(line: string): PreambleLine {

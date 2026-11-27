@@ -1,4 +1,4 @@
-// Codex agent. Feed: watcher/codex-proxy.sh waits for the daemon, then relays its socket (WebSocket, JSON-RPC)
+// Codex agent. Feed: watcher/codex.sh waits for the daemon, then relays its socket (WebSocket, JSON-RPC)
 // over stdio. The feed reads loaded threads, then follows the broadcast status notifications.
 // No setup: nothing is installed in the environment. Attach: `codex resume <id> --remote unix://`
 // (reloads an unloaded thread; closing the window leaves the thread running).
@@ -11,8 +11,8 @@ import type { Proc } from "../sys/proc.ts";
 import type { AgentAdapter, Feed, FeedOptions, FeedSink } from "./agent.ts";
 
 export interface CodexOptions {
-	/** watcher/codex-proxy.sh */
-	script: string;
+	/** watcher/codex.sh */
+	watcher: string;
 	/** clientInfo.version sent at initialize. */
 	clientVersion: string;
 	/** Re-list loaded threads and send a heartbeat this often (default 180 s). Also the script's DECK_REFRESH. */
@@ -38,7 +38,7 @@ export class CodexAgent implements AgentAdapter {
 	}
 
 	start(host: HostAdapter, env: string, opts: FeedOptions, sink: FeedSink): Feed {
-		const p = host.spawn(env, ["env", `DECK_REFRESH=${this.heartbeatMs / 1000}`, "bash", "-c", this.opts.script]);
+		const p = host.spawn(env, ["env", `DECK_REFRESH=${this.heartbeatMs / 1000}`, "bash", "-c", this.opts.watcher]);
 		return new CodexFeed(p, sink, opts, this.opts, this.heartbeatMs);
 	}
 
@@ -103,8 +103,8 @@ class CodexFeed implements Feed {
 				this.waitingFor = l.why;
 			} else if (l.t === "ready") {
 				this.p.stdin.write(upgradeRequest(randomBytes(16).toString("base64")));
-			} else if (l.t === "error") this.sink.log(`codex-proxy: ${l.msg}`);
-			else if (l.line.trim()) this.sink.log(`codex-proxy: ${l.line.slice(0, 200)}`);
+			} else if (l.t === "error") this.sink.log(`watcher: ${l.msg}`);
+			else if (l.line.trim()) this.sink.log(`watcher: ${l.line.slice(0, 200)}`);
 		}
 		if (rest?.length) this.onProxyData(rest);
 	}

@@ -16,7 +16,7 @@ const pluginDir = resolve(here, "../dist", UUID);
 const tmp = mkdtempSync(join(tmpdir(), "deck-e2e-"));
 const agentsFile = join(tmp, "agents.json");
 const log = join(tmp, "fake.log");
-const fifo = join(tmp, "deck-watch.fifo");
+const fifo = join(tmp, "claude-watch.fifo");
 const home = join(tmp, "home");
 
 type Row = { id: string; sessionId: string; name: string; startedAt: number; state: string };

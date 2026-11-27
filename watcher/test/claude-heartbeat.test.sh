@@ -11,7 +11,7 @@ trap cleanup EXIT
 echo '[{"id":"s1","sessionId":"s1-uuid","name":"busy","startedAt":1,"state":"working","status":"busy","kind":"background"}]' > "$T/agents.json"
 export DECK_FIFO=$T/fifo DECK_REFRESH=2 DECK_DEBOUNCE=0.05 DECK_FAKE_AGENTS=$T/agents.json PATH="$FAKE:$PATH"
 
-bash -c "$(cat "$HERE/deck-watch.sh")" > "$OUT" 2>&1 < <(sleep 60) & WP=$!
+bash -c "$(cat "$HERE/claude.sh")" > "$OUT" 2>&1 < <(sleep 60) & WP=$!
 for _ in $(seq 50); do [ -p "$T/fifo" ] && break; sleep 0.1; done
 # nudge every 0.5 s for 7 s
 ( for _ in $(seq 14); do printf '\n' > "$T/fifo"; sleep 0.5; done ) & NP=$!

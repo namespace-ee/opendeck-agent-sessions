@@ -20,10 +20,10 @@ const actionUUID = pluginId + ACTION_SUFFIX;
 const hosts = [new SbxHost(process.env.DECK_SBX ?? "sbx")];
 const agents = [
 	new ClaudeAgent({
-		watcher: readFileSync(join(root, "scripts/deck-watch.sh"), "utf8"),
+		watcher: readFileSync(join(root, "scripts/claude.sh"), "utf8"),
 	}),
 	new CodexAgent({
-		script: readFileSync(join(root, "scripts/codex-proxy.sh"), "utf8"),
+		watcher: readFileSync(join(root, "scripts/codex.sh"), "utf8"),
 		clientVersion: (JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")) as { Version?: string }).Version ?? "0",
 		pingMs: Number(process.env.DECK_CODEX_PING_MS) || undefined,
 	}),

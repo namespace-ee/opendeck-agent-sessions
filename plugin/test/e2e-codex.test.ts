@@ -63,7 +63,7 @@ before(async () => {
 		DECK_FAKE_AGENTS: agentsFile,
 		DECK_FAKE_CODEX_THREADS: threadsFile,
 		DECK_FAKE_LOG: log,
-		DECK_FIFO: join(tmp, "deck-watch.fifo"),
+		DECK_FIFO: join(tmp, "claude-watch.fifo"),
 		DECK_POLL: "0.1",
 		DECK_CODEX_PING_MS: "300",
 	});

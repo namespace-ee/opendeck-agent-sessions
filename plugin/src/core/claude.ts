@@ -1,4 +1,4 @@
-// Claude agent: parsing of the lines its watcher prints (watcher/deck-watch.sh).
+// Claude agent: parsing of the lines its watcher prints (watcher/claude.sh).
 import type { AgentSession, SessionState } from "./types.ts";
 
 export type WatcherLine = { t: "snap"; at: number; sessions: AgentSession[] } | { t: "hb"; at: number };

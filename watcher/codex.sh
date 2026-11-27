@@ -1,7 +1,8 @@
 #!/bin/bash
-# codex-proxy: the Codex feed. Waits for the Codex daemon (never starts it: `codex` does), then execs
-# `codex app-server proxy`. Until then it prints `deck-wait none|down` (also every REFRESH s, as the
-# heartbeat), then `deck-ready`; the plugin sends its upgrade only after that. Exits on stdin EOF.
+# Codex watcher: run in the environment through its host as  bash -c "$(cat codex.sh)"
+# Waits for the Codex daemon (never starts it: `codex` does), then execs `codex app-server proxy`. Until
+# then it prints `deck-wait none|down` (also every REFRESH s, as the heartbeat), then `deck-ready`; the
+# plugin sends its upgrade only after that. Exits on stdin EOF.
 set -u
 REFRESH="${DECK_REFRESH:-180}"
 POLL="${DECK_POLL:-2}"
