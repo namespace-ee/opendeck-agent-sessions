@@ -32,7 +32,7 @@ Since 0.157, every interactive Codex session runs in a shared **app-server daemo
 
 ## Daemon lifecycle (2026-11-27)
 
-Measured against Codex CLI 0.172.0 in a throwaway `CODEX_HOME`, for the feed's wait
+Measured against Codex CLI 0.172.0 in a throwaway `CODEX_HOME`, for the environment watcher's Codex probe
 (`watcher/codex.sh`). Scripts: `docs/experiments/codex/daemon-lifecycle.sh`.
 
 | # | Question | Answer |
@@ -45,7 +45,7 @@ Measured against Codex CLI 0.172.0 in a throwaway `CODEX_HOME`, for the feed's w
 | L6 | Probe cost | `codex app-server daemon version`: 0.27 s, 0.28 s CPU when up; 0.21 s when down. Exit 0 = running. |
 | L7 | `daemon start` in a fresh home | 3.4 s: it first *installs* the daemon package (`Installing daemon from CLI version …` into `packages/app-server-daemon`). The deck no longer runs it (spec: install nothing). |
 | L8 | Does an idle daemon exit? | No: one ran 20 h with no client. |
-| L9 | Does a connected `proxy` notice its daemon going away? | **No**, for `kill -9`, `daemon stop` and `daemon restart` alike: no close frame, no exit, for as long as the client stays quiet (10 s checked). It exits 1 on the client's next write. So the feed pings every 15 s; without that, a daemon restart (e.g. its self-update) left the feed silently blind until its next 180 s refresh. |
+| L9 | Does a connected `proxy` notice its daemon going away? | **No**, for `kill -9`, `daemon stop` and `daemon restart` alike: no close frame, no exit, for as long as the client stays quiet (10 s checked). It exits 1 on the client's next write. So the channel pings every 15 s; without that, a daemon restart (e.g. its self-update) left it silently blind until its next 180 s refresh. |
 
 ## Thread fields used
 

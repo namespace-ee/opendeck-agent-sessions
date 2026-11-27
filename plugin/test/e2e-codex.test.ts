@@ -80,20 +80,20 @@ after(async () => {
 	}
 });
 
-test("no Codex daemon yet: the Codex feed waits for one and never starts it", async () => {
+test("no Codex daemon yet: the watcher reports Codex down and the deck starts nothing for it", async () => {
 	await od.waitFor(() => od.label("k00") === "working", 10_000, "Claude session");
-	await od.waitFor(() => od.stderr.includes("waiting for the Codex daemon (no socket"), 5000, "wait logged");
+	await od.waitFor(() => od.stderr.includes("agents claude=up, codex=down"), 5000, "agent states logged");
 	await new Promise((r) => setTimeout(r, 500));
 	assert.equal(od.label("k01"), "", "no Codex key");
 	assert.equal(logLines().filter((l) => l.startsWith("codex ")).length, 0, "no codex process at all: no daemon start, no probe, no proxy");
 });
 
-test("a Codex session starts the daemon: its thread gets a key, through one probe and one proxy", async () => {
+test("a Codex session starts the daemon: the watcher reports it up, a channel opens, its thread gets a key", async () => {
 	await daemonUp();
 	await od.waitFor(() => od.label("k01") === "working", 5000, "Codex thread");
 	assert.equal(od.label("k02"), "");
 	assert.equal(count("codex app-server daemon version"), 1);
-	assert.equal(count("codex app-server proxy"), 1, "codex feed runs through the proxy");
+	assert.equal(count("codex app-server proxy"), 1, "one channel");
 	assert.equal(count("codex app-server daemon start"), 0);
 });
 
@@ -121,10 +121,13 @@ test("a finished thread the daemon unloads stays on its key as done", async () =
 	assert.equal(od.label("k00"), "working", "Claude key untouched");
 });
 
-test("daemon killed: the next ping ends the proxy, the key goes offline, the new feed waits on the leftover socket (no retry loop), and reconnects to a new daemon", async () => {
+test("daemon killed: the next ping ends the channel, the key goes offline, the watcher finds the socket dead (no retry loop), and a new daemon reopens it", async () => {
+	const downs = () => od.stderr.split("agents claude=up, codex=down").length;
+	const before = downs();
 	daemonKill();
 	await od.waitFor(() => od.label("k01") === "offline", 5000, "Codex key offline");
-	await od.waitFor(() => od.stderr.includes("its socket is left over"), 10_000, "restarted feed waits on the leftover socket");
+	await od.waitFor(() => downs() > before, 5000, "watcher probed again: down");
+	assert.equal(count("codex app-server daemon version"), 2, "one probe at the start, one after the channel ended");
 	const proxies = count("codex app-server proxy");
 	await new Promise((r) => setTimeout(r, 1500));
 	assert.equal(count("codex app-server proxy"), proxies, "no proxy started against a dead socket");

@@ -15,14 +15,14 @@ sessions run, an **agent** runs them. The controller knows them only through the
 | Path | What |
 |---|---|
 | `plugin/src/plugin.ts` | Entry point and composition root: picks the UI, hosts and agents |
-| `plugin/src/controller.ts` | Environments, feeds, keys, slots, windows, settings |
-| `plugin/src/core/` | Pure logic, no I/O: slot assignment, feed lifetime, parsers |
+| `plugin/src/controller.ts` | Environments (one watcher each, plus channels), keys, slots, windows, settings |
+| `plugin/src/core/` | Pure logic, no I/O: slot assignment, environment lifetime, parsers |
 | `plugin/src/ui/` | UI adapters: `plasma6.ts` (Konsole windows, KWin focus) |
 | `plugin/src/hosts/` | Host adapters: `sbx.ts` (Docker sandboxes) |
-| `plugin/src/agents/` | Agent adapters: `claude.ts` (file-notified watcher, `claude attach`), `codex.ts` (waits for the Codex daemon, then its app-server proxy; `codex resume`) |
+| `plugin/src/agents/` | Agent adapters: `claude.ts` (line agent: sessions through the watcher, `claude attach`), `codex.ts` (stream agent: `codex app-server proxy` channel, `codex resume`) |
 | `plugin/src/sys/` | Process helpers shared by UI and host adapters |
 | `plugin/src/opendeck.ts`, `render.ts` | OpenAction protocol client, key images |
-| `watcher/` | One watcher per agent, run in the environment through its host: `claude.sh` (session snapshots on file changes), `codex.sh` (waits for the Codex daemon, then becomes its proxy) |
+| `watcher/` | The environment watcher, run in the environment through its host: `env.sh` (the loop: agent states, heartbeat, commands), and one fragment per agent: `claude.sh` (sessions on file changes), `codex.sh` (is the daemon up) |
 | `tools/` | For users: `install-plugin.sh`, `virtual-deck.sh` |
 | `dev/` | For development: headless OpenDeck session, fakes for `sbx`/`claude`/`codex` (+ `codex-daemon`)/`konsole`/`qdbus6` |
 | `docs/` | Spec (`spec.md`), install guide, virtual deck, findings, research (`research/codex.md`: how the Codex daemon behaves) |
@@ -37,7 +37,7 @@ npm run build     # dist/dev.opendeck-agent-sessions.sdPlugin
 watcher/test/claude-notify.test.sh     # reads `claude agents` only on relevant file changes
 watcher/test/claude-heartbeat.test.sh  # busy environment still sends heartbeats
 watcher/test/claude-e2e-local.sh       # watcher against one real local session, start to removal
-watcher/test/codex.test.sh             # waits for the daemon, never starts it, handles a dead socket
+watcher/test/codex.test.sh             # Codex up/down: never starts the daemon, tells a dead socket, picks up a new one
 ```
 
 Install: `docs/install.md`. No device: `docs/virtual-deck.md`.
@@ -50,13 +50,13 @@ Things that cost time to find out. Record new ones here.
   `claude agents --json --all`). An interactive session has no key until it is backgrounded with `<`.
   Check: `sbx exec <sandbox> claude agents --json --all | jq -c '.[] | {kind, state, name, id}'`.
 - **No key for a Codex session?** The deck never starts the Codex daemon; `codex` does. Until then the log
-  says `waiting for the Codex daemon`. A socket left behind by a killed daemon (sandbox stopped) doesn't
-  count: the feed probes it. Check: `sbx exec <sandbox> codex app-server daemon version` (`"status":"running"`).
+  says `codex=down`. A socket left behind by a killed daemon (sandbox stopped) doesn't
+  count: the watcher probes it. Check: `sbx exec <sandbox> codex app-server daemon version` (`"status":"running"`).
 - **Who holds a sandbox awake:** `sbx inspect <sandbox> --json` → `sessions`, the daemon's own count of
-  `sbx exec` clients (the deck's feeds included); it matches `pgrep -af 'sbx (exec|run)'` on the laptop.
+  `sbx exec` clients (the deck's watcher and Codex proxy included); it matches `pgrep -af 'sbx (exec|run)'` on the laptop.
   Don't count processes inside the sandbox: exec'd processes can outlive their closed `sbx exec`.
 - **sbx timing:** a sandbox stops ~30 s after its last exec ends; idle execs are never timed out;
   `last_used_at` moves only when a new exec starts, never while an attach window stays open.
-- **Behaviour that stops on its own** (the deck letting go of a sandbox, a feed giving up) is a design
+- **Behaviour that stops on its own** (the deck letting go of a sandbox, a channel giving up) is a design
   decision: state its rules in `docs/install.md` and agree on them before building or changing it. When
   logic is replaced, remove the old path entirely.

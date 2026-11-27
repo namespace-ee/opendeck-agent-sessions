@@ -1,83 +1,93 @@
 #!/bin/bash
-# watcher/codex.sh against the fake codex and daemon (dev/fake). Needs node.
+# Codex's probe in the environment watcher (codex.sh + env.sh), against the fake codex and daemon (dev/fake).
+# Needs node.
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 FAKE=$(cd "$HERE/../dev/fake" && pwd)
 command -v node >/dev/null || { echo "codex: SKIP (no node)"; exit 0; }
 T=$(mktemp -d); OUT=$T/out; LOG=$T/codex.log
-export CODEX_HOME=$T/codex DECK_FAKE_LOG=$LOG PATH="$FAKE:$PATH" DECK_POLL=0.1
+export CODEX_HOME=$T/codex DECK_FAKE_LOG=$LOG PATH="$FAKE:$PATH" DECK_POLL=0.1 DECK_AGENTS=codex
 SOCK=$CODEX_HOME/app-server-control/app-server-control.sock
-SP="" DP=""
-cleanup() { exec 5>&- 2>/dev/null; [ -n "$SP" ] && kill "$SP" 2>/dev/null; [ -n "$DP" ] && kill -9 "$DP" 2>/dev/null; rm -rf "$T"; }
+WP="" DP=""
+cleanup() { exec 5>&- 2>/dev/null; [ -n "$WP" ] && kill "$WP" 2>/dev/null; [ -n "$DP" ] && kill -9 "$DP" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; fail=1; fi; }
-calls() { grep -c "^codex app-server $1" "$LOG" 2>/dev/null || true; }
-waits() { grep -c "^deck-wait $1" "$OUT" || true; }
+probes() { grep -c "^codex app-server daemon version" "$LOG" 2>/dev/null || true; }
+state() { grep '"t":"agents"' "$OUT" | tail -1 | sed 's/.*"codex":"\([a-z]*\)".*/\1/'; }
+reports() { grep -c '"t":"agents"' "$OUT" || true; }
 until_() { for _ in $(seq 50); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 daemon_up() { : > "$T/daemon.out"; codex-daemon > "$T/daemon.out" & DP=$!; until_ '[ -s "$T/daemon.out" ]'; }
 daemon_kill() { kill -9 "$DP"; wait "$DP" 2>/dev/null; DP=""; }
-# fd 5 = the plugin's end of the script's stdin; closing it = plugin gone.
+# fd 5 = the plugin's end of the watcher's stdin; closing it = plugin gone.
 start() {
-	[ -n "$SP" ] && kill "$SP" 2>/dev/null
+	[ -n "$WP" ] && kill "$WP" 2>/dev/null
 	rm -f "$T/in"; mkfifo "$T/in"; : > "$OUT"; : > "$LOG"
-	env DECK_REFRESH="${1:-600}" bash -c "$(cat "$HERE/codex.sh")" < "$T/in" > "$OUT" 2>&1 & SP=$!
+	env DECK_REFRESH="${1:-600}" bash -c "$(cat "$HERE/codex.sh" "$HERE/env.sh")" < "$T/in" > "$OUT" 2>&1 & WP=$!
 	exec 5> "$T/in"
 }
-alive() { kill -0 "$SP" 2>/dev/null; }
-upgrade() { printf 'GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n' >&5; }
+alive() { kill -0 "$WP" 2>/dev/null; }
+stop() { exec 5>&-; until_ '! alive'; }
 
 # 1. No daemon
 start 1
 sleep 2.5
-check "no daemon: says 'none' once a heartbeat (refresh 1 s, 2.5 s)" "$([ "$(waits none)" -ge 2 ] && echo yes)" yes
-check "no daemon: no codex process started" "$(wc -l < "$LOG" | tr -d ' ')" 0
-check "no daemon: still waiting" "$(alive && echo alive)" alive
+check "no daemon: down" "$(state)" down
+check "no daemon: no codex process at all" "$(wc -l < "$LOG" | tr -d ' ')" 0
+check "heartbeats (refresh 1 s, 2.5 s)" "$([ "$(grep -c '"t":"hb"' "$OUT")" -ge 2 ] && echo yes)" yes
 
-# 2. Plugin gone while waiting
+# 2. Plugin gone
 exec 5>&-
-until_ '! alive'; check "stdin EOF while waiting: exits" "$(alive && echo alive || echo gone)" gone
+until_ '! alive'; check "stdin EOF: exits" "$(alive && echo alive || echo gone)" gone
 
-# 3. Daemon starts
+# 3. Daemon starts (as `codex` does)
 start
-sleep 0.3
 daemon_up
-until_ 'grep -q "^deck-ready" "$OUT"'; check "daemon up: deck-ready" "$(grep -c '^deck-ready' "$OUT")" 1
-upgrade
-until_ 'grep -q "101 Switching" "$OUT"'; check "upgrade sent after ready: 101 from the proxy" "$(grep -c '101 Switching' "$OUT")" 1
-check "one probe, one proxy, no daemon start" "$(calls 'daemon version') $(calls proxy) $(calls 'daemon start')" "1 1 0"
+until_ '[ "$(state)" = up ]'; check "daemon up: up" "$(state)" up
+check "one probe" "$(probes)" 1
 
-# 4. Daemon killed: proxy exits on the next write; a new feed waits on the leftover socket
+# 4. Up stays up until the plugin asks (its channel notices a dead daemon)
 daemon_kill
-sleep 0.5
-check "daemon killed: proxy still up until the client writes" "$(alive && echo alive || echo gone)" alive
-printf '\x89\x80\x00\x00\x00\x00' >&5
-until_ '! alive'; check "daemon killed: proxy exits on the next write" "$(alive && echo alive || echo gone)" gone
-check "leftover socket is still there" "$([ -S "$SOCK" ] && echo yes)" yes
-start 600
-sleep 2
-check "leftover socket: says 'down'" "$(waits down)" 1
-check "leftover socket: probed once, no proxy (refresh 600 s)" "$(calls 'daemon version') $(calls proxy)" "1 0"
+sleep 1
+check "daemon killed: still up, no probe, no report" "$(state) $(probes) $(reports)" "up 1 2"
 
-# 5. New daemon on the leftover path
+# 5. The plugin's channel ended: it asks to probe
+echo "probe codex" >&5
+until_ '[ "$(reports)" -ge 3 ]'
+check "probe command: probed, down (the socket is left over)" "$(state) $(probes)" "down 2"
+check "leftover socket still there" "$([ -S "$SOCK" ] && echo yes)" yes
+sleep 1.5
+check "dead socket: not probed again before the refresh (600 s)" "$(probes)" 2
+echo "probe codex" >&5
+until_ '[ "$(reports)" -ge 4 ]'
+check "probe command on a dead socket: probed again, reported again" "$(state) $(probes) $(reports)" "down 3 4"
+check "never a daemon start" "$(grep -c 'daemon start' "$LOG")" 0
+
+# 6. A new daemon on the leftover path: noticed within a poll
 daemon_up
-until_ 'grep -q "^deck-ready" "$OUT"'; check "new daemon on the leftover path: deck-ready" "$(grep -c '^deck-ready' "$OUT")" 1
-exec 5>&-; until_ '! alive'
+until_ '[ "$(state)" = up ]'; check "new daemon: up without a command" "$(state) $(probes)" "up 4"
+stop
 
-# 6. Dead socket is re-probed every refresh
+# 7. A dead socket is re-probed every refresh
 daemon_kill
 start 1
 sleep 2.6
-n=$(calls 'daemon version')
-check "leftover socket, refresh 1 s: re-probed (2–4 in 2.6 s)" "$([ "$n" -ge 2 ] && [ "$n" -le 4 ] && echo yes || echo "no ($n)")" yes
-exec 5>&-; until_ '! alive'
+n=$(probes)
+check "dead socket, refresh 1 s: re-probed (2–4 in 2.6 s)" "$([ "$n" -ge 2 ] && [ "$n" -le 4 ] && echo yes || echo "no ($n)")" yes
+stop
 
-# 7. Clean stop
+# 8. Clean stop
 daemon_up
 kill -TERM "$DP"; wait "$DP" 2>/dev/null; DP=""
 start
 sleep 0.5
-check "clean stop: socket removed, says 'none'" "$([ -S "$SOCK" ] && echo socket || echo nosocket) $(waits none)" "nosocket 1"
-exec 5>&-; until_ '! alive'
+check "clean stop: no socket, down, no probe" "$([ -S "$SOCK" ] && echo socket || echo nosocket) $(state) $(probes)" "nosocket down 0"
+stop
+
+# 9. Not installed
+PATH=/usr/bin:/bin start
+sleep 0.5
+check "codex not on PATH: absent" "$(state)" absent
+stop
 
 [ $fail = 0 ] && echo "codex: pass" || { echo "codex: FAIL"; exit 1; }

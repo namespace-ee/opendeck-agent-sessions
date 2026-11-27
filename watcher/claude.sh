@@ -1,29 +1,12 @@
 #!/bin/bash
-# Claude watcher: run in the environment through its host as  bash -c "$(cat claude.sh)"
-# Prints one JSON line per change of the background-session list, and a heartbeat per refresh:
-#   {"t":"snap","at":<ms>,"sessions":[{id,sessionId,name,startedAt,state,status}, ...]}
-#   {"t":"hb","at":<ms>}
-#
-# When to read `claude agents` (~0.24 s CPU per read): a small Node notifier (inotify through fs.watch)
-# watches the files that list is built from, and nudges the loop below only when one of them changed in
-# a way that matters (see NOTIFY), no polling. Without Node, or if the notifier dies, the
-# watcher falls back to reading every REFRESH seconds.
-set -u
-REFRESH="${DECK_REFRESH:-180}"    # heartbeat interval; also the read interval when there is no notifier
-SAFETY="${DECK_SAFETY:-1800}"     # with a notifier: unprompted read this often anyway, in case it missed something
-DEBOUNCE="${DECK_DEBOUNCE:-0.1}"  # after a nudge: gather the rest of a burst (a claim writes 3 files) before reading
+# Claude's part of the environment watcher (env.sh). A line agent: its sessions are
+# `claude agents --json --all`, background ones only, read when a file it is built from changes (a Node
+# notifier, inotify through fs.watch). Without Node, or if the notifier dies, read every REFRESH s.
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+CLAUDE_SAFETY="${DECK_SAFETY:-1800}" # with a notifier: read this often anyway, in case it missed something
+claude_bin="" claude_notifier="" claude_read_at=0
 
-CLAUDE=$(command -v claude || echo "$HOME/.local/bin/claude")
-[ -x "$CLAUDE" ] || { printf '{"t":"error","msg":"claude not found"}\n'; exit 127; }
-
-# Nudge FIFO: private to this watcher. DECK_FIFO lets tests nudge it directly.
-own_dir=""
-if [ -n "${DECK_FIFO:-}" ]; then FIFO=$DECK_FIFO; else own_dir=$(mktemp -d); FIFO=$own_dir/nudge; fi
-[ -p "$FIFO" ] || { rm -f "$FIFO"; mkfifo -m 600 "$FIFO"; }
-exec 3<>"$FIFO" # held open read-write: writers never block while we live
-
-# The notifier. Started below with fd 3 (the FIFO) to write nudges to and the plugin's pipe as stdin.
+# The notifier writes `nudge claude` to fd 3 (the environment watcher's FIFO) when one of these changes.
 # Files `claude agents` is built from (Claude Code 2.1.33x):
 #   daemon/roster.json       background workers known to the daemon (a kill or a claim rewrites it)
 #   jobs/<id>/               one per background session; deleted when the session is removed (ctrl+x)
@@ -44,7 +27,7 @@ function nudge(why) {
 	if (timer) return;
 	timer = setTimeout(() => {
 		timer = null;
-		try { fs.writeSync(3, "\n"); } catch { process.exit(3); } // watcher gone
+		try { fs.writeSync(3, "nudge claude\n"); } catch { process.exit(3); } // watcher gone
 	}, coalesceMs);
 }
 function fingerprint(file) {
@@ -114,54 +97,31 @@ function arm(quiet) {
 
 arm(true);
 debug(`watching ${watchers.size} dirs under ${root}`);
-process.stdin.on("data", () => {}).on("end", () => process.exit(0)).on("error", () => process.exit(0)); // plugin gone
+const parent = process.ppid;
+setInterval(() => { if (process.ppid !== parent) process.exit(0); }, 5000); // watcher gone
 JS
 
-# Exit when the plugin goes away: our stdin is the plugin's pipe through `sbx exec -i`, so it reaches
-# EOF when the plugin exits or is killed. Without this an orphaned watcher would keep the sandbox
-# awake forever.
-main=$$
-exec 4<&0 # a background job's stdin is /dev/null in a non-interactive shell; keep the real one on fd 4
-{ cat <&4 >/dev/null; kill -TERM "$main" 2>/dev/null; } &
-helper=$!
-notifier=""
-if [ -z "${DECK_NO_NOTIFY:-}" ] && command -v node >/dev/null; then
-	node -e "$NOTIFY" "$CLAUDE_DIR" 50 <&4 >/dev/null & # the plugin's pipe too: exits on its own when it closes
-	notifier=$!
-fi
-exec 4<&- # only the helper and the notifier need it
-trap 'exit 0' TERM INT HUP
-trap 'kill $helper $notifier 2>/dev/null; [ -n "$own_dir" ] && rm -rf "$own_dir"' EXIT
+claude_probe() {
+	if command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; then PROBE=up; else PROBE=absent; fi
+}
 
-notifying() { [ -n "$notifier" ] && kill -0 "$notifier" 2>/dev/null; }
-
-prev=""
-last_out=$SECONDS  # when we last printed anything; the plugin needs a line at least every REFRESH
-last_read=$SECONDS
-emit() {
-	local cur
-	last_read=$SECONDS
-	cur=$("$CLAUDE" agents --json --all </dev/null 2>/dev/null |
-		jq -c 'map(select(.kind=="background") | {id, sessionId, name, startedAt, state, status}) | sort_by(.startedAt)') || return
-	[ -n "$cur" ] || return
-	if [ "$cur" != "$prev" ]; then
-		printf '{"t":"snap","at":%s,"sessions":%s}\n' "$(date +%s%3N)" "$cur"
-		prev=$cur
-		last_out=$SECONDS
+claude_start() {
+	claude_bin=$(command -v claude || echo "$HOME/.local/bin/claude")
+	if [ -z "${DECK_NO_NOTIFY:-}" ] && command -v node >/dev/null; then
+		node -e "$NOTIFY" "$CLAUDE_DIR" 50 </dev/null >/dev/null &
+		claude_notifier=$!
 	fi
 }
-heartbeat() { printf '{"t":"hb","at":%s}\n' "$(date +%s%3N)"; last_out=$SECONDS; }
-drain() { while read -r -t 0.01 -u 3 _; do :; done; }
 
-emit
-while :; do
-	# Wait for a nudge, but never past the next heartbeat: if nothing changes we'd otherwise print
-	# nothing and look hung to the plugin.
-	wait=$((REFRESH - (SECONDS - last_out))); [ "$wait" -lt 1 ] && wait=1
-	if read -r -t "$wait" -u 3 _; then
-		sleep "$DEBOUNCE"; drain; emit
-	elif ! notifying || [ $((SECONDS - last_read)) -ge "$SAFETY" ]; then
-		emit
+claude_stop() { [ -n "$claude_notifier" ] && kill "$claude_notifier" 2>/dev/null; claude_notifier=""; }
+
+claude_tick() {
+	local age=$((SECONDS - claude_read_at)) notifying=0 cur
+	[ -n "$claude_notifier" ] && kill -0 "$claude_notifier" 2>/dev/null && notifying=1
+	if [ "$1" = 1 ] || { [ $notifying = 0 ] && [ $age -ge "$REFRESH" ]; } || [ $age -ge "$CLAUDE_SAFETY" ]; then
+		claude_read_at=$SECONDS
+		cur=$("$claude_bin" agents --json --all </dev/null 2>/dev/null |
+			jq -c 'map(select(.kind=="background") | {id, sessionId, name, startedAt, state, status}) | sort_by(.startedAt)') || return
+		[ -n "$cur" ] && snap claude "$cur"
 	fi
-	[ $((SECONDS - last_out)) -ge "$REFRESH" ] && heartbeat
-done
+}

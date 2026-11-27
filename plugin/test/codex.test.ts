@@ -1,7 +1,7 @@
-// Codex agent's pure parts: thread model (sequences as recorded against Codex 0.172), script preamble, WebSocket codec, JSON-RPC.
+// Codex agent's pure parts: thread model (sequences as recorded against Codex 0.172), WebSocket codec, JSON-RPC.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CodexModel, FeedPreamble, displayName, parsePreambleLine, type PreambleLine, type ThreadInfo } from "../src/core/codex.ts";
+import { CodexModel, displayName, type ThreadInfo } from "../src/core/codex.ts";
 import { OP, WsDecoder, encodeFrame, upgradeRequest } from "../src/core/wsframe.ts";
 import { RpcClient } from "../src/core/jsonrpc.ts";
 
@@ -147,39 +147,6 @@ test("ws: a refused upgrade is an error; client frames are masked with 16- and 6
 		assert.equal(f[off + 4] ^ mask[0], 0x61, "payload xor mask");
 	}
 	assert.match(upgradeRequest("k=="), /^GET \/ HTTP\/1\.1\r\n[\s\S]*Sec-WebSocket-Key: k==\r\n[\s\S]*\r\n\r\n$/);
-});
-
-// ── watcher preamble ──
-
-test("preamble: wait/error lines in any chunking, then ready; the proxy's bytes after it pass through untouched", () => {
-	const p = new FeedPreamble();
-	const resp = "HTTP/1.1 101 Switching Protocols\r\n\r\n";
-	const bytes = Buffer.from(`deck-wait none\ndeck-wait down\ndeck-error boom\nstray\ndeck-ready\n${resp}`);
-	const lines: PreambleLine[] = [];
-	let rest = Buffer.alloc(0);
-	for (let i = 0; i < bytes.length; i += 5) {
-		const r = p.push(bytes.subarray(i, i + 5));
-		lines.push(...r.lines);
-		if (r.rest) rest = Buffer.concat([rest, r.rest]);
-	}
-	assert.deepEqual(lines, [
-		{ t: "wait", why: "none" },
-		{ t: "wait", why: "down" },
-		{ t: "error", msg: "boom" },
-		{ t: "other", line: "stray" },
-		{ t: "ready" },
-	]);
-	assert.equal(rest.toString(), resp, "bytes after ready, also those in the ready line's chunk");
-	assert.deepEqual(p.push(Buffer.from("deck-wait none\n")), { lines: [], rest: Buffer.from("deck-wait none\n") }, "after ready nothing is parsed");
-});
-
-test("preamble: nothing before a complete line; ready with nothing after it gives an empty rest", () => {
-	const p = new FeedPreamble();
-	assert.deepEqual(p.push(Buffer.from("deck-rea")), { lines: [] });
-	const r = p.push(Buffer.from("dy\n"));
-	assert.deepEqual(r.lines, [{ t: "ready" }]);
-	assert.equal(r.rest?.length, 0);
-	assert.deepEqual(parsePreambleLine("deck-wait"), { t: "wait", why: "" });
 });
 
 // ── JSON-RPC ──

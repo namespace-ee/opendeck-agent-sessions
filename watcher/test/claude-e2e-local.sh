@@ -10,7 +10,7 @@ cleanup() { [ -n "${WP:-}" ] && kill "$WP" 2>/dev/null; [ -n "${ID:-}" ] && { cl
 trap cleanup EXIT
 command -v node >/dev/null || { echo "e2e: SKIP (no node: the watcher would only refresh)"; exit 0; }
 
-bash -c "$(cat "$HERE/claude.sh")" > "$OUT" 2>&1 < <(sleep 3600) & WP=$! # stdin must stay open: EOF = plugin gone
+DECK_AGENTS=claude bash -c "$(cat "$HERE/claude.sh" "$HERE/env.sh")" > "$OUT" 2>&1 < <(sleep 3600) & WP=$! # stdin must stay open: EOF = plugin gone
 sleep 1
 cd "${DECK_E2E_CWD:-/mnt/sandbox}" # claude --bg needs a trusted workspace
 ID=$(claude --bg --model haiku -n deck-e2e "Reply with the single word ok." | head -1 | awk '{print $3}')

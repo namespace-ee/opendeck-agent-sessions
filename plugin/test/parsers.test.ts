@@ -1,29 +1,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseWatcherLine } from "../src/core/claude.ts";
+import { parseClaudeSessions } from "../src/core/claude.ts";
+import { parseWatcherLine } from "../src/core/watcher.ts";
 import { parseSbxInspect, parseSbxLs } from "../src/core/sbx.ts";
 
-test("parses a real watcher snap line", () => {
-	const line = `{"t":"snap","at":1795683937857,"sessions":[{"id":"7fad2188","sessionId":"7fad2188-aaaa","name":"t9-v2","cwd":"/x","startedAt":1795683932000,"state":"done","status":"idle"}]}`;
-	const r = parseWatcherLine(line);
-	assert.deepEqual(r, {
-		t: "snap",
-		at: 1795683937857,
-		sessions: [{ id: "7fad2188", sessionId: "7fad2188-aaaa", name: "t9-v2", startedAt: 1795683932000, state: "done" }],
-	});
-});
-
-test("heartbeat, garbage and unknown states", () => {
-	assert.deepEqual(parseWatcherLine(`{"t":"hb","at":5}`), { t: "hb", at: 5 });
+test("watcher lines: agents, a Claude snap as printed, heartbeat; garbage is null", () => {
+	assert.deepEqual(parseWatcherLine(`{"t":"agents","states":{"claude":"up","codex":"down","x":"weird"}}`), { t: "agents", states: { claude: "up", codex: "down" } });
+	const snap = parseWatcherLine(`{"t":"snap","agent":"claude","sessions":[{"id":"7fad2188","sessionId":"7fad2188-aaaa","name":"t9-v2","startedAt":1795683932000,"state":"done","status":"idle"}]}`);
+	assert.equal(snap?.t === "snap" && snap.agent, "claude");
+	assert.deepEqual(parseClaudeSessions(snap?.t === "snap" ? snap.sessions : null), [
+		{ id: "7fad2188", sessionId: "7fad2188-aaaa", name: "t9-v2", startedAt: 1795683932000, state: "done" },
+	]);
+	assert.deepEqual(parseWatcherLine(`{"t":"hb"}`), { t: "hb" });
 	assert.equal(parseWatcherLine("bash: claude: command not found"), null);
 	assert.equal(parseWatcherLine(`{"t":"other"}`), null);
-	const r = parseWatcherLine(`{"t":"snap","at":1,"sessions":[{"id":"a","sessionId":"a1","state":"thinking"},{"id":3}]}`);
-	assert.equal(r?.t, "snap");
-	if (r?.t === "snap") {
-		assert.equal(r.sessions.length, 1, "malformed row skipped");
-		assert.equal(r.sessions[0].state, "working", "unknown future state treated as busy");
-		assert.equal(r.sessions[0].name, "a", "missing name falls back to id");
-	}
+});
+
+test("Claude sessions: malformed rows skipped, unknown state is working, missing name is the id", () => {
+	const r = parseClaudeSessions([{ id: "a", sessionId: "a1", state: "thinking" }, { id: 3 }]);
+	assert.equal(r.length, 1);
+	assert.equal(r[0].state, "working");
+	assert.equal(r[0].name, "a");
+	assert.deepEqual(parseClaudeSessions("nope"), []);
 });
 
 test("parses real sbx ls --format json output", () => {

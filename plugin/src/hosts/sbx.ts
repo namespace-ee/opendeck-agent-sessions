@@ -1,5 +1,5 @@
 // sbx host: Docker sandboxes. Spec: wrap every short call as `timeout --foreground -k 2 <t> sbx …`;
-// a feed is one long-lived `sbx exec -i <sandbox> …` whose liveness the controller tracks by heartbeat.
+// the watcher and channels are long-lived `sbx exec -i <sandbox> …` whose liveness the controller tracks by heartbeat.
 import { parseSbxInspect, parseSbxLs } from "../core/sbx.ts";
 import type { Clients, EnvInfo } from "../core/lifetime.ts";
 import { run, spawnProc, type Proc, type RunResult } from "../sys/proc.ts";
@@ -22,7 +22,7 @@ export class SbxHost implements HostAdapter {
 		return parseSbxLs(r.stdout);
 	}
 
-	/** `sessions` of `sbx inspect`: the daemon's count of execs holding the sandbox (the deck's feeds included). */
+	/** `sessions` of `sbx inspect`: the daemon's count of execs holding the sandbox (the deck's own included). */
 	async clients(env: string): Promise<Clients> {
 		const r = await run([this.sbx, "inspect", env, "--json"], { timeoutSec: 5, killAfterSec: 2, foreground: true });
 		return r.code === 0 ? parseSbxInspect(r.stdout) : null;

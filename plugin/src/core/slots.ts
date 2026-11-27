@@ -1,5 +1,5 @@
 // Sticky slot assignment. The sort decides where a NEW session lands; a shown session never moves.
-import { feedKey, isLive, type KeyPos, type KeyState, type Origin, type Session } from "./types.ts";
+import { originKey, isLive, type KeyPos, type KeyState, type Origin, type Session } from "./types.ts";
 
 /** Per tracked session; persisted in the plugin's global settings. */
 export interface SlotEntry extends Origin {
@@ -17,9 +17,9 @@ export type SlotMap = Record<string, SlotEntry>;
 
 export interface AssignInput {
 	prev: SlotMap;
-	/** Current sessions of every ONLINE feed (latest snapshot each). */
+	/** Current sessions of every ONLINE origin (latest snapshot each). */
 	sessions: Session[];
-	/** `feedKey`s of the feeds that are alive. Entries of other feeds show offline and keep their key. */
+	/** `originKey`s of the origins that are online. Entries of the others show offline and keep their key. */
 	online: ReadonlySet<string>;
 	slotCount: number;
 	now: number;
@@ -62,9 +62,9 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 	// 1. Update every known entry.
 	for (const [sid, e] of Object.entries(prev)) {
 		const s = bySid.get(sid);
-		const feedOnline = online.has(feedKey(e));
-		if (feedOnline && !s) continue; // gone from the list (e.g. `claude rm`): forget at once
-		const state: KeyState = feedOnline && s ? s.state : "offline";
+		const originOnline = online.has(originKey(e));
+		if (originOnline && !s) continue; // gone from the list (e.g. `claude rm`): forget at once
+		const state: KeyState = originOnline && s ? s.state : "offline";
 		const inactiveSince = isLive(state) ? null : isLive(e.state) || e.inactiveSince === null ? now : e.inactiveSince;
 		let slot = e.slot !== null && e.slot < slotCount ? e.slot : null;
 		if (slot !== null && inactiveSince !== null && now - inactiveSince >= timeoutMs) slot = null; // timed out
@@ -73,7 +73,7 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 			continue;
 		}
 		if (slot === null && !s) {
-			// Released, and its feed is offline (e.g. right after a plugin start, before any feed
+			// Released, and its origin is offline (e.g. right after a plugin start, before anything
 			// reported). Keep the entry unchanged, or the session would come back as "new" with a fresh X.
 			slots[sid] = { ...e, slot: null, state, inactiveSince };
 			continue;

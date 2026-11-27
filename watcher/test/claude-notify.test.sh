@@ -28,7 +28,7 @@ mkdir "$C/jobs/j1"; put "$C/jobs/j1/state.json" '{"state":"working","tokens":1,"
 put "$C/daemon/roster.json" '{"workers":{"j1":{}},"updatedAt":1}'
 
 mkfifo "$T/stdin"; sleep 3600 > "$T/stdin" & SP=$! # the plugin's pipe; killing SP = plugin gone
-PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 bash -c "$(cat "$HERE/claude.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
+PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash -c "$(cat "$HERE/claude.sh" "$HERE/env.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
 for _ in $(seq 50); do [ "$(snaps)" -ge 1 ] && break; sleep 0.1; done
 settle
 check "first snapshot at start" "$(snaps)" 1
@@ -82,7 +82,7 @@ WP=""
 # Starts before ~/.claude exists (fresh sandbox): picks it up when it appears.
 rm -rf "$C"; : > "$CALLS"; : > "$OUT"; agents working busy
 sleep 3600 > "$T/stdin" & SP=$!
-PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 bash -c "$(cat "$HERE/claude.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
+PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash -c "$(cat "$HERE/claude.sh" "$HERE/env.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
 settle
 mkdir -p "$C/sessions"; settle
 put "$C/sessions/100.json" '{"kind":"bg","status":"busy"}'; settle
