@@ -48,9 +48,14 @@ laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
 - **Local host** (`hosts/local.ts`): this computer as one more environment, `local`, always running and
   never stopped for idleness (nothing sleeps). Commands run directly, with `~/.local/bin`,
   `~/.npm-global/bin`, `~/bin`, `/usr/local/bin` and Node's own directory added to `PATH`, since OpenDeck
-  started from the desktop may not have the shell's. On by default; `DECK_LOCAL=0` turns it off. Without
+  started from the desktop may not have the shell's. On by default. Without
   sbx (not installed, daemon down) the local host keeps working; the sbx error is logged once.
 
+- **Hosts on and off** (settings panel, `settings.hosts`): each host can be turned off. Off, it is never
+  listed or exec'd into, its watchers and channels stop for good, and its sessions' keys are freed at once
+  (not shown offline); attach windows already open stay, unfollowed. Off at plugin start: its remembered
+  keys are dropped before the first draw. Turned on, it is listed at once; like a plugin start, that keeps
+  each running sandbox watched for up to X, and a session already done when first seen again gets no key.
 - **Discovery:** `sbx ls --format json` every 30 s, only to find running sandboxes; it never starts one.
 - **Environment watcher** (`watcher/env.sh`, with every agent's fragment `watcher/<agent>.sh` before it,
   sent as `bash -c`): one long-lived `sbx exec -i` per watched sandbox. It reports each agent as

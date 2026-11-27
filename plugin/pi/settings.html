@@ -13,17 +13,22 @@
 	        border: 1px solid #555; border-radius: 3px; font: inherit; }
 	input:invalid { border-color: #da3633; }
 	#status { min-height: 16px; margin-top: 6px; font-size: 11px; color: #8b8b8b; }
+	h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; }
+	.host { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+	.host input { width: auto; }
 	#status.err { color: #ff7b72; }
 </style>
 </head>
 <body>
 <p style="margin:0 0 6px">These settings apply to every Agent session key.</p>
+<h4>Show sessions from</h4>
+<div id="hosts"><small>Connecting…</small></div>
 <div class="row">
 	<label for="timeoutMinutes">Free key after (X)<small>minutes a done, failed, stopped or offline session keeps its key</small></label>
 	<input id="timeoutMinutes" type="number" min="1" max="1440" step="1">
 </div>
 <div class="row">
-	<label for="lsIntervalSeconds">Look for sandboxes every<small>seconds between <code>sbx ls</code> calls</small></label>
+	<label for="lsIntervalSeconds">Look for sandboxes every<small>seconds between <code>sbx ls</code> calls (Docker sandboxes only)</small></label>
 	<input id="lsIntervalSeconds" type="number" min="10" max="600" step="1">
 </div>
 <div class="row">
@@ -43,8 +48,21 @@ function send(payload) {
 	ws.send(JSON.stringify({ event: "sendToPlugin", action, context: piUUID, payload }));
 }
 
-function show(settings) {
+function show(settings, hosts) {
 	for (const f of FIELDS) if (settings[f] !== undefined && document.activeElement?.id !== f) document.getElementById(f).value = settings[f];
+	if (!Array.isArray(hosts)) return;
+	// One checkbox per host the plugin offers; on change, send only that host (the plugin merges).
+	const box = document.getElementById("hosts");
+	box.replaceChildren(...hosts.map((h) => {
+		const row = document.createElement("label");
+		row.className = "host";
+		const cb = document.createElement("input");
+		cb.type = "checkbox";
+		cb.checked = settings.hosts?.[h.id] !== false;
+		cb.addEventListener("change", () => send({ type: "set", settings: { hosts: { [h.id]: cb.checked } } }));
+		row.append(cb, document.createTextNode(h.name));
+		return row;
+	}));
 }
 
 window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent, info, actionInfo) => {
@@ -61,7 +79,7 @@ window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent, info, actionI
 		if (msg.event !== "sendToPropertyInspector" || !msg.payload) return;
 		const p = msg.payload;
 		if (p.type === "settings") {
-			show(p.settings);
+			show(p.settings, p.hosts);
 			status(p.error ? p.error : p.saved ? "Saved" : "", !!p.error);
 		}
 	};

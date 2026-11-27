@@ -19,8 +19,8 @@ const pluginId = args.pluginUUID.replace(/\.sdPlugin$/, "");
 const actionUUID = pluginId + ACTION_SUFFIX;
 
 // Composition root: one UI, the hosts, the agents. Each is replaceable on its own.
-// This computer's own sessions too, unless DECK_LOCAL=0.
-const hosts: HostAdapter[] = [new SbxHost(process.env.DECK_SBX ?? "sbx"), ...(process.env.DECK_LOCAL === "0" ? [] : [new LocalHost()])];
+// Each can be turned off in the settings panel.
+const hosts: HostAdapter[] = [new SbxHost(process.env.DECK_SBX ?? "sbx"), new LocalHost()];
 const script = (name: string) => readFileSync(join(root, "scripts", name), "utf8");
 const agents = [
 	new ClaudeAgent(script("claude.sh")),
@@ -57,6 +57,11 @@ const controller = new Controller({
 	ui,
 });
 
+/** The settings panel's view: settings (hosts on/off included), and the hosts it can offer. */
+function toPanel(context: string, extra: { saved?: boolean; error?: string } = {}): void {
+	client.sendToPropertyInspector(actionUUID, context, { type: "settings", settings: controller.getSettings(), hosts: controller.hostChoices(), ...extra });
+}
+
 let loaded = false;
 client.on((e) => {
 	if (e.event === "didReceiveGlobalSettings") {
@@ -81,15 +86,15 @@ client.on((e) => {
 			controller.keyUp(e.context);
 			break;
 		case "propertyInspectorDidAppear":
-			client.sendToPropertyInspector(actionUUID, e.context, { type: "settings", settings: controller.getSettings() });
+			toPanel(e.context);
 			break;
 		case "sendToPlugin": {
 			const p = e.payload ?? {};
 			if (p.type === "set") {
 				const r = controller.updateSettings(p.settings);
-				client.sendToPropertyInspector(actionUUID, e.context, { type: "settings", settings: r.settings, saved: !r.error, error: r.error });
+				toPanel(e.context, { saved: !r.error, error: r.error });
 			} else if (p.type === "get") {
-				client.sendToPropertyInspector(actionUUID, e.context, { type: "settings", settings: controller.getSettings() });
+				toPanel(e.context);
 			}
 			break;
 		}

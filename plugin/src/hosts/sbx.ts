@@ -7,6 +7,7 @@ import type { HostAdapter, HostPolicy } from "./host.ts";
 
 export class SbxHost implements HostAdapter {
 	readonly id = "sbx";
+	readonly name = "Docker sandboxes (sbx)";
 	/** Sandboxes stop 30 s after their last exec ends; agents may set themselves up. */
 	readonly policy: HostPolicy = { idleStop: true };
 	private readonly sbx: string;

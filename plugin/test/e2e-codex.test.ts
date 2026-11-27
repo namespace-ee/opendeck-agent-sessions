@@ -58,7 +58,6 @@ before(async () => {
 		...process.env,
 		HOME: home,
 		DECK_SBX: join(fake, "sbx"),
-		DECK_LOCAL: "0", // sandbox sessions only (local ones: e2e-local.test.ts)
 		DECK_KONSOLE: join(fake, "konsole"),
 		DECK_QDBUS: join(fake, "qdbus6"),
 		DECK_FAKE_AGENTS: agentsFile,
@@ -67,7 +66,7 @@ before(async () => {
 		DECK_FIFO: join(tmp, "claude-watch.fifo"),
 		DECK_POLL: "0.1",
 		DECK_CODEX_PING_MS: "300",
-	});
+	}, { settings: { hosts: { local: false } } }); // sandbox sessions only
 	await od.start();
 	od.placeGrid(1, 4);
 });

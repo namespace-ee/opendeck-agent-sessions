@@ -1,4 +1,5 @@
-// End to end with the local host: built plugin ↔ fake OpenDeck, no working sbx, the fake claude on this computer.
+// End to end with the local host: built plugin ↔ fake OpenDeck, no working sbx, the fake claude on this computer;
+// sbx turned off and on in the settings panel.
 // Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -18,6 +19,7 @@ const agentsFile = join(tmp, "agents.json");
 const log = join(tmp, "fake.log");
 const fifo = join(tmp, "claude-watch.fifo");
 const noSbx = join(tmp, "sbx");
+const sbxLog = join(tmp, "sbx.log"); // one line per sbx call
 const logLines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
 const row = (id: string, state: string) => ({ id, sessionId: `${id}-uuid`, name: `task ${id}`, startedAt: 1000, state, kind: "background", status: "idle", cwd: "/x" });
 function setAgents(rows: object[]): void {
@@ -32,7 +34,7 @@ function setAgents(rows: object[]): void {
 let od: FakeOpenDeck;
 
 before(async () => {
-	writeFileSync(noSbx, "#!/bin/sh\necho 'sbx: no daemon' >&2\nexit 1\n", { mode: 0o755 });
+	writeFileSync(noSbx, `#!/bin/sh\necho "$*" >> ${sbxLog}\necho 'sbx: no daemon' >&2\nexit 1\n`, { mode: 0o755 });
 	setAgents([row("aaaa1111", "working")]);
 	od = new FakeOpenDeck(pluginDir, UUID, {
 		...process.env,
@@ -75,6 +77,25 @@ test("short press attaches through this computer's PATH, without sbx", async () 
 	const launch = logLines().find((l) => l.startsWith("konsole "))!;
 	assert.match(launch, /^konsole \d+ --separate -p tabtitle=local • task aaaa1111 • blocked -e env PATH=\S*\.local\/bin\S* claude attach aaaa1111$/);
 	assert.ok(!launch.includes("sbx"));
+});
+
+test("sbx turned off in the settings panel: not called any more, local keys stay; turned on: listed again", async () => {
+	const toPI = () => od.sent.filter((m) => m.event === "sendToPropertyInspector");
+	const n = toPI().length;
+	od.send({ event: "sendToPlugin", action: od.actionUUID, context: "k00", payload: { type: "set", settings: { hosts: { sbx: false } } } });
+	await od.waitFor(() => toPI().length > n, 3000, "save reply");
+	const p = toPI().at(-1)!.payload as { saved: boolean; settings: { hosts: Record<string, boolean> } };
+	assert.equal(p.saved, true);
+	assert.deepEqual(p.settings.hosts, { sbx: false, local: true });
+	await od.waitFor(() => (od.globalSettings.settings as { hosts?: object } | undefined)?.hosts !== undefined, 3000, "persisted");
+	const calls = () => (existsSync(sbxLog) ? readFileSync(sbxLog, "utf8").trim().split("\n").length : 0);
+	const before = calls();
+	od.send({ event: "sendToPlugin", action: od.actionUUID, context: "k00", payload: { type: "set", settings: { lsIntervalSeconds: 10 } } });
+	await new Promise((r) => setTimeout(r, 11_000)); // a full list round
+	assert.equal(calls(), before, "no sbx call while off");
+	assert.equal(od.label("k00"), "blocked", "local key untouched");
+	od.send({ event: "sendToPlugin", action: od.actionUUID, context: "k00", payload: { type: "set", settings: { hosts: { sbx: true } } } });
+	await od.waitFor(() => calls() > before, 3000, "sbx listed again at once");
 });
 
 test("killing the plugin (SIGKILL) also ends the local watcher", async () => {

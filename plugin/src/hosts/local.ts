@@ -1,4 +1,5 @@
-// Local host: this computer. One environment, always running; commands run directly. Nothing here sleeps, so
+// Local host: this computer. One environment, always running; commands run directly. On unless turned off in the
+// settings panel. Nothing here sleeps, so
 // the deck never stops watching it for idleness. OpenDeck started from the desktop may not have the user's shell
 // PATH (no ~/.local/bin, where Claude Code and Codex install), so every command runs with those directories added.
 import { homedir } from "node:os";
@@ -22,6 +23,7 @@ export function localPath(path = process.env.PATH ?? "", home = homedir(), node 
 
 export class LocalHost implements HostAdapter {
 	readonly id = "local";
+	readonly name = "This computer";
 	readonly policy: HostPolicy = { idleStop: false };
 	private readonly prefix: string[];
 

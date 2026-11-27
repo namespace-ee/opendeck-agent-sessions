@@ -54,7 +54,7 @@ child processes of the plugin; they end with it, and are never stopped for idlen
 - **Agent not found** (log: `local/local: agents claude=absent`): OpenDeck started from the desktop may not
   have your shell's `PATH`. The plugin adds `~/.local/bin`, `~/.npm-global/bin`, `~/bin` and
   `/usr/local/bin`; for an agent installed elsewhere, link it into `~/.local/bin`.
-- **Turn it off:** start OpenDeck with `DECK_LOCAL=0` in its environment.
+- **Turn it off:** in the settings panel, untick **This computer** under *Show sessions from*.
 
 ## Sandbox lifetime
 
@@ -100,9 +100,14 @@ Click any Agent session key; the panel below the deck has:
 
 | Setting | Default | Range |
 |---|---|---|
+| Show sessions from: Docker sandboxes (sbx) | on | on/off |
+| Show sessions from: This computer | on | on/off |
 | Free key after (X), minutes | 30 | 1–1440 |
 | Look for sandboxes every, seconds | 30 | 10–600 |
 | Long press after, ms | 600 | 200–3000 |
+
+Turning a source off frees its sessions' keys at once and stops following it (for sbx: no `sbx` call at
+all, so its sandboxes can sleep); windows already open stay. Turned back on, it is followed again at once.
 
 Changes apply at once and are saved in
 `~/.config/opendeck/settings/dev.opendeck-agent-sessions.sdPlugin.json` (with the plugin's memory of
