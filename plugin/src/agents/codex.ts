@@ -1,7 +1,5 @@
-// Codex agent. Feed: watcher/codex-proxy.sh, sent as `bash -c <script>` into the environment, waits until the
-// Codex daemon is up (it never starts one: no daemon, no sessions), then becomes `codex app-server proxy`, which
-// relays the daemon's control socket over stdio; the socket speaks WebSocket carrying JSON-RPC. The feed reads
-// loaded threads, then follows the broadcast status notifications.
+// Codex agent. Feed: watcher/codex-proxy.sh waits for the daemon, then relays its socket (WebSocket, JSON-RPC)
+// over stdio. The feed reads loaded threads, then follows the broadcast status notifications.
 // No setup: nothing is installed in the environment. Attach: `codex resume <id> --remote unix://`
 // (reloads an unloaded thread; closing the window leaves the thread running).
 import { randomBytes } from "node:crypto";
@@ -17,11 +15,9 @@ export interface CodexOptions {
 	script: string;
 	/** clientInfo.version sent at initialize. */
 	clientVersion: string;
-	/** Re-list loaded threads and send a heartbeat this often (default 180 s, the deck's feed refresh). While
-	 *  the script waits for the daemon it prints a line this often instead. Passed as DECK_REFRESH, whole seconds. */
+	/** Re-list loaded threads and send a heartbeat this often (default 180 s). Also the script's DECK_REFRESH. */
 	refreshMs?: number;
-	/** Send a WebSocket ping this often (default 15 s). The proxy doesn't notice its daemon going away (killed,
-	 *  stopped, restarted by its self-update) until the client next writes; then it exits, and the feed restarts. */
+	/** Ping this often (default 15 s): the proxy notices a dead daemon only when we write. */
 	pingMs?: number;
 }
 
@@ -54,7 +50,6 @@ export class CodexAgent implements AgentAdapter {
 class CodexFeed implements Feed {
 	private readonly pre = new FeedPreamble();
 	private readonly dec = new WsDecoder();
-	/** Last `deck-wait` reason, so a wait that lasts is logged once. */
 	private waitingFor = "";
 	private readonly rpc: RpcClient;
 	private readonly model: CodexModel;
@@ -83,7 +78,6 @@ class CodexFeed implements Feed {
 			this.rpc.failAll("feed ended");
 			sink.exit(code);
 		});
-		// The upgrade goes out once the script says the daemon is up (onData): until then it reads stdin for EOF.
 	}
 
 	stop(): void {
@@ -104,7 +98,7 @@ class CodexFeed implements Feed {
 		const { lines, rest } = this.pre.push(d);
 		for (const l of lines) {
 			if (l.t === "wait") {
-				this.sink.heartbeat(); // the script prints a wait line every heartbeat interval
+				this.sink.heartbeat();
 				if (l.why !== this.waitingFor) this.sink.log(WAITING[l.why] ?? `waiting for the Codex daemon (${l.why})`);
 				this.waitingFor = l.why;
 			} else if (l.t === "ready") {

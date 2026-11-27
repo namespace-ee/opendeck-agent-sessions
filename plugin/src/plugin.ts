@@ -26,7 +26,7 @@ const agents = [
 	new CodexAgent({
 		script: readFileSync(join(root, "scripts/codex-proxy.sh"), "utf8"),
 		clientVersion: (JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")) as { Version?: string }).Version ?? "0",
-		pingMs: Number(process.env.DECK_CODEX_PING_MS) || undefined, // tests: notice a dead daemon sooner
+		pingMs: Number(process.env.DECK_CODEX_PING_MS) || undefined,
 	}),
 ];
 const ui = new Plasma6Ui({ konsole: process.env.DECK_KONSOLE ?? "konsole", qdbus: process.env.DECK_QDBUS ?? "qdbus6" });

@@ -1,6 +1,5 @@
 // End to end with two agents in one sandbox: built plugin ↔ fake OpenDeck, fake sbx running the fake claude
-// and the fake codex (dev/fake/codex plays the app-server daemon behind `codex app-server proxy`; dev/fake/codex-daemon
-// is the daemon's socket, started and killed by the tests). Run `npm run build` first (npm test does).
+// and the fake codex (dev/fake/codex, dev/fake/codex-daemon). Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -42,12 +41,10 @@ function ourProxies(): number {
 let od: FakeOpenDeck;
 let daemon: ChildProcess | undefined;
 
-/** Starts the fake Codex daemon (dev/fake/codex-daemon) in the suite's HOME, as running `codex` would. */
 async function daemonUp(): Promise<void> {
 	daemon = spawn(join(fake, "codex-daemon"), [], { env: { ...process.env, HOME: home }, stdio: ["ignore", "pipe", "inherit"] });
-	await once(daemon.stdout!, "data"); // "listening"
+	await once(daemon.stdout!, "data");
 }
-/** SIGKILL: the socket stays behind with nobody answering, as when its sandbox stops. */
 function daemonKill(): void {
 	daemon?.kill("SIGKILL");
 	daemon = undefined;
@@ -67,8 +64,8 @@ before(async () => {
 		DECK_FAKE_CODEX_THREADS: threadsFile,
 		DECK_FAKE_LOG: log,
 		DECK_FIFO: join(tmp, "deck-watch.fifo"),
-		DECK_POLL: "0.1", // codex-proxy.sh: how often it checks for the daemon
-		DECK_CODEX_PING_MS: "300", // the proxy notices a dead daemon only on our next write
+		DECK_POLL: "0.1",
+		DECK_CODEX_PING_MS: "300",
 	});
 	await od.start();
 	od.placeGrid(1, 4);

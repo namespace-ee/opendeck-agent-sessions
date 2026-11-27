@@ -1,14 +1,12 @@
 #!/usr/bin/env node
-// Fake Codex daemon for tests: listens on ${CODEX_HOME:-$HOME/.codex}/app-server-control/app-server-control.sock,
-// which is all dev/fake/codex checks. As with Codex 0.172: SIGTERM is a clean stop (the socket is removed);
-// SIGKILL leaves the socket behind with nobody answering (a daemon killed with its sandbox).
+// Fake Codex daemon: listens on the control socket. SIGTERM removes it (clean stop); SIGKILL leaves it dead.
 "use strict";
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
 const sock = path.join(process.env.CODEX_HOME || path.join(process.env.HOME || "", ".codex"), "app-server-control/app-server-control.sock");
 fs.mkdirSync(path.dirname(sock), { recursive: true });
-try { fs.unlinkSync(sock); } catch {} // a leftover socket, as the real daemon replaces it
+try { fs.unlinkSync(sock); } catch {}
 const clients = new Set();
 const server = net.createServer((c) => { clients.add(c); c.on("close", () => clients.delete(c)); c.on("error", () => {}); });
 server.listen(sock, () => process.stdout.write("listening\n"));

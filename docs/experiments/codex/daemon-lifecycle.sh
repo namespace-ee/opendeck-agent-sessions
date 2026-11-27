@@ -1,7 +1,5 @@
 #!/bin/bash
-# Codex daemon lifecycle, for the feed's wait (research/codex.md, "Daemon lifecycle", L1–L9). Runs in a
-# throwaway CODEX_HOME with a copy of the login, so the real daemon in ~/.codex is left alone. Needs a logged-in
-# codex (0.172.0 when recorded) and python3 (pty.py drives the TUI). Usage: daemon-lifecycle.sh
+# Codex daemon lifecycle (research/codex.md L1–L9), in a throwaway CODEX_HOME. Needs a logged-in codex.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 CH=$(mktemp -d "$HOME/.codex-lifecycle.XXXXXX"); export CODEX_HOME=$CH # not under /tmp: codex warns there

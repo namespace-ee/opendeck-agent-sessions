@@ -167,7 +167,7 @@ export class CodexModel {
 	}
 }
 
-/** One line watcher/codex-proxy.sh prints before the proxy takes over its stdout. */
+/** A line watcher/codex-proxy.sh prints before the proxy takes over. */
 export type PreambleLine = { t: "wait"; why: string } | { t: "ready" } | { t: "error"; msg: string } | { t: "other"; line: string };
 
 export function parsePreambleLine(line: string): PreambleLine {
@@ -177,13 +177,11 @@ export function parsePreambleLine(line: string): PreambleLine {
 	return { t: "other", line };
 }
 
-/** Splits the script's line preamble from the proxy's bytes, which follow `deck-ready`. Pure: bytes in. */
+/** Splits the script's lines from the proxy's bytes, which follow `deck-ready`. */
 export class FeedPreamble {
 	private buf = Buffer.alloc(0);
 	private done = false;
 
-	/** Lines this chunk completed. Once `ready` is among them, `rest` holds the bytes after it (the proxy's),
-	 *  and every later chunk is passed through as `rest`. */
 	push(chunk: Uint8Array): { lines: PreambleLine[]; rest?: Buffer } {
 		if (this.done) return { lines: [], rest: Buffer.from(chunk) };
 		this.buf = Buffer.concat([this.buf, chunk]);

@@ -1,12 +1,9 @@
 #!/usr/bin/env node
 // Fake codex for tests. Records every call to $DECK_FAKE_LOG.
-// "The daemon is up" = something accepts connections on the control socket,
-// ${CODEX_HOME:-$HOME/.codex}/app-server-control/app-server-control.sock (tests start dev/fake/codex-daemon
-// to listen there). As with Codex 0.172 (research/codex.md, L4 and L9):
-//   codex app-server daemon version → exit 0 if the daemon is up, else 1 ("failed to connect")
-//   codex app-server proxy          → exit 1 at once if the daemon is down. Else plays the daemon behind the
-//                                     proxy: WebSocket over stdio, JSON-RPC. When the daemon goes away it exits 1
-//                                     on the client's next write, not before (as the real proxy does).
+// "Daemon up" = dev/fake/codex-daemon listens on the control socket.
+//   codex app-server daemon version → exit 0 if the daemon is up, else 1
+//   codex app-server proxy          → exit 1 if the daemon is down; else plays the daemon: WebSocket over stdio,
+//                                     JSON-RPC. Like the real one, it notices the daemon gone only on the next write.
 //                                     Threads come from the JSON file $DECK_FAKE_CODEX_THREADS (array of Thread
 //                                     objects with `status`); edits to it are broadcast like the real daemon does
 //                                     (thread/started, thread/status/changed, thread/closed). No file: no threads.
@@ -32,7 +29,6 @@ daemon.on("connect", () => {
 		console.log(`{"status":"running","socketPath":"${sock}"}`);
 		process.exit(0);
 	}
-	// Daemon gone: like the real proxy, notice only when the client next writes, then exit 1.
 	daemon.on("close", () => process.stdin.prependListener("data", () => process.exit(1)));
 	serve();
 });

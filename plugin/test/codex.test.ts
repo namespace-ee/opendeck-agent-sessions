@@ -1,4 +1,4 @@
-// Codex agent's pure parts: thread model (sequences as recorded against Codex 0.172), the codex-proxy.sh preamble, WebSocket codec, JSON-RPC.
+// Codex agent's pure parts: thread model (sequences as recorded against Codex 0.172), script preamble, WebSocket codec, JSON-RPC.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CodexModel, FeedPreamble, displayName, parsePreambleLine, type PreambleLine, type ThreadInfo } from "../src/core/codex.ts";
