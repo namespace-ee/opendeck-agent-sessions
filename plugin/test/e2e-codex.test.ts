@@ -58,6 +58,7 @@ before(async () => {
 		...process.env,
 		HOME: home,
 		DECK_SBX: join(fake, "sbx"),
+		DECK_LOCAL: "0", // sandbox sessions only (local ones: e2e-local.test.ts)
 		DECK_KONSOLE: join(fake, "konsole"),
 		DECK_QDBUS: join(fake, "qdbus6"),
 		DECK_FAKE_AGENTS: agentsFile,

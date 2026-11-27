@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { OpenDeckClient, parseLaunchArgs } from "./opendeck.ts";
 import { Controller, type Persisted } from "./controller.ts";
 import { SbxHost } from "./hosts/sbx.ts";
+import { LocalHost } from "./hosts/local.ts";
+import type { HostAdapter } from "./hosts/host.ts";
 import { ClaudeAgent } from "./agents/claude.ts";
 import { CodexAgent } from "./agents/codex.ts";
 import { Plasma6Ui } from "./ui/plasma6.ts";
@@ -17,7 +19,8 @@ const pluginId = args.pluginUUID.replace(/\.sdPlugin$/, "");
 const actionUUID = pluginId + ACTION_SUFFIX;
 
 // Composition root: one UI, the hosts, the agents. Each is replaceable on its own.
-const hosts = [new SbxHost(process.env.DECK_SBX ?? "sbx")];
+// This computer's own sessions too, unless DECK_LOCAL=0.
+const hosts: HostAdapter[] = [new SbxHost(process.env.DECK_SBX ?? "sbx"), ...(process.env.DECK_LOCAL === "0" ? [] : [new LocalHost()])];
 const script = (name: string) => readFileSync(join(root, "scripts", name), "utf8");
 const agents = [
 	new ClaudeAgent(script("claude.sh")),

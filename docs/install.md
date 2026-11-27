@@ -43,6 +43,19 @@ forgets a finished session a minute after its last window closes; the plugin kee
 Key colours: blue = working, yellow = blocked (waiting for an approval or an answer), green = done,
 red = failed, dark red = stopped, grey = offline.
 
+## This computer's sessions
+
+The plugin also follows Claude Code and Codex on this computer, as one more environment called `local`,
+with the same keys, colours and presses. A short press opens `claude attach <id>` or
+`codex resume <id> --remote unix://` directly, without sbx. It needs sbx for nothing: without it, only
+local sessions show. It runs one watcher (and, while a Codex daemon runs, `codex app-server proxy`) as
+child processes of the plugin; they end with it, and are never stopped for idleness.
+
+- **Agent not found** (log: `local/local: agents claude=absent`): OpenDeck started from the desktop may not
+  have your shell's `PATH`. The plugin adds `~/.local/bin`, `~/.npm-global/bin`, `~/bin` and
+  `/usr/local/bin`; for an agent installed elsewhere, link it into `~/.local/bin`.
+- **Turn it off:** start OpenDeck with `DECK_LOCAL=0` in its environment.
+
 ## Sandbox lifetime
 
 A sandbox stops about 30 s after its last `sbx exec` ends, and the plugin's watcher is an exec too (and the

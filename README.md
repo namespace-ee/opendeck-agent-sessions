@@ -1,7 +1,7 @@
 # opendeck-agent-sessions
 
 An OpenDeck plugin for KDE Plasma (Wayland): a block of keys shows the coding-agent sessions (Claude Code
-background sessions, Codex sessions) of every running Docker sandbox (`sbx`), one session per key,
+background sessions, Codex sessions) of every running Docker sandbox (`sbx`) and of this computer, one session per key,
 coloured by state. A short press focuses the session's Konsole window or opens one attached to it; a
 long press replaces that window.
 
@@ -18,7 +18,7 @@ sessions run, an **agent** runs them. The controller knows them only through the
 | `plugin/src/controller.ts` | Environments (one watcher each, plus channels), keys, slots, windows, settings |
 | `plugin/src/core/` | Pure logic, no I/O: slot assignment, environment lifetime, parsers |
 | `plugin/src/ui/` | UI adapters: `plasma6.ts` (Konsole windows, KWin focus) |
-| `plugin/src/hosts/` | Host adapters: `sbx.ts` (Docker sandboxes) |
+| `plugin/src/hosts/` | Host adapters: `sbx.ts` (Docker sandboxes), `local.ts` (this computer) |
 | `plugin/src/agents/` | Agent adapters: `claude.ts` (line agent: sessions through the watcher, `claude attach`), `codex.ts` (stream agent: `codex app-server proxy` channel, `codex resume`) |
 | `plugin/src/sys/` | Process helpers shared by UI and host adapters |
 | `plugin/src/opendeck.ts`, `render.ts` | OpenAction protocol client, key images |

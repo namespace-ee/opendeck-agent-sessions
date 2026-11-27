@@ -5,12 +5,12 @@
 ## Goal
 
 A block of OpenDeck keys (for example 2 rows × 5) shows the coding-agent sessions of every running Docker
-sandbox, one session per key: Claude Code background sessions and Codex sessions, side by side. A key shows
+sandbox and of this computer, one session per key: Claude Code background sessions and Codex sessions, side by side. A key shows
 the session's state and, when pressed, focuses its window or opens one attached to it.
 
 - Desk: Linux laptop, KDE Plasma 6 (KWin) on Wayland, Konsole, OpenDeck.
 - Sandboxes: Docker Sandboxes (`sbx`) microVMs, user `agent`, with Claude Code (`claude --bg`, auto
-  permission mode), Codex CLI 0.157+, or both.
+  permission mode), Codex CLI 0.157+, or both. This computer: the same agents, optional; sbx optional too.
 
 ## Requirements
 
@@ -24,7 +24,7 @@ the session's state and, when pressed, focuses its window or opens one attached 
 7. Long press: replace that window with a fresh attach.
 8. Push-based: changes arrive on long-lived execs, low CPU while idle.
 9. Never wake a stopped sandbox; hold one up only while a session needs it.
-10. Install nothing in a sandbox. Read state only through `sbx`, `claude agents --json --all`, the Codex
+10. Install nothing in a sandbox or on this computer. Read state only through `sbx`, `claude agents --json --all`, the Codex
     app-server, and KWin/Konsole D-Bus.
 
 Out of scope: approve/deny keys, SSH, dispatching sessions from the deck, cleaning up finished sessions
@@ -32,7 +32,8 @@ Out of scope: approve/deny keys, SSH, dispatching sessions from the deck, cleani
 
 ## Solution
 
-Three kinds of adapter, each replaceable: a **host** lists environments and runs commands in them (`sbx`),
+Three kinds of adapter, each replaceable: a **host** lists environments and runs commands in them (`sbx`;
+`local`, this computer),
 an **agent** reports sessions in one environment (Claude, Codex), a **UI** shows a session's terminal
 (Plasma 6). The controller knows them only through their interfaces (`plugin/src/{hosts,agents,ui}/`).
 
@@ -40,8 +41,15 @@ an **agent** reports sessions in one environment (Claude, Codex), a **UI** shows
 laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
                            ├─ environment watcher: sbx exec -i <sandbox> bash -c …    ──▶ sandbox
                            ├─ channel per stream agent while up: sbx exec -i <sandbox> codex app-server proxy
-                           └─ konsole --separate -e sbx exec -it <sandbox> <attach>
+                           ├─ konsole --separate -e sbx exec -it <sandbox> <attach>
+                           └─ local host: the same watcher and channels as plain child processes, attach without sbx
 ```
+
+- **Local host** (`hosts/local.ts`): this computer as one more environment, `local`, always running and
+  never stopped for idleness (nothing sleeps). Commands run directly, with `~/.local/bin`,
+  `~/.npm-global/bin`, `~/bin`, `/usr/local/bin` and Node's own directory added to `PATH`, since OpenDeck
+  started from the desktop may not have the shell's. On by default; `DECK_LOCAL=0` turns it off. Without
+  sbx (not installed, daemon down) the local host keeps working; the sbx error is logged once.
 
 - **Discovery:** `sbx ls --format json` every 30 s, only to find running sandboxes; it never starts one.
 - **Environment watcher** (`watcher/env.sh`, with every agent's fragment `watcher/<agent>.sh` before it,
