@@ -6,7 +6,9 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 FAKE=$(cd "$HERE/../dev/fake" && pwd)
 command -v node >/dev/null || { echo "codex: SKIP (no node)"; exit 0; }
 T=$(mktemp -d); OUT=$T/out; LOG=$T/codex.log
-export CODEX_HOME=$T/codex DECK_FAKE_LOG=$LOG PATH="$FAKE:$PATH" DECK_POLL=0.1 DECK_AGENTS=codex
+# Only the fakes, and nothing else called codex, on PATH: removing the link uninstalls it.
+mkdir "$T/bin"; ln -s "$FAKE/codex" "$T/bin/codex"; ln -s "$FAKE/codex-daemon" "$T/bin/codex-daemon"
+export CODEX_HOME=$T/codex DECK_FAKE_LOG=$LOG PATH="$T/bin:/usr/bin:/bin" DECK_POLL=0.1 DECK_AGENTS=codex
 SOCK=$CODEX_HOME/app-server-control/app-server-control.sock
 WP="" DP=""
 cleanup() { exec 5>&- 2>/dev/null; [ -n "$WP" ] && kill "$WP" 2>/dev/null; [ -n "$DP" ] && kill -9 "$DP" 2>/dev/null; rm -rf "$T"; }
@@ -66,6 +68,9 @@ check "never a daemon start" "$(grep -c 'daemon start' "$LOG")" 0
 # 6. A new daemon on the leftover path: noticed within a poll
 daemon_up
 until_ '[ "$(state)" = up ]'; check "new daemon: up without a command" "$(state) $(probes)" "up 4"
+echo "probe codex" >&5 # the channel ended, but the daemon still answers
+until_ '[ "$(reports)" -ge 6 ]'
+check "probe command while up: probed, reported up again" "$(state) $(probes) $(reports)" "up 5 6"
 stop
 
 # 7. A dead socket is re-probed every refresh
@@ -84,7 +89,15 @@ sleep 0.5
 check "clean stop: no socket, down, no probe" "$([ -S "$SOCK" ] && echo socket || echo nosocket) $(state) $(probes)" "nosocket down 0"
 stop
 
-# 9. Not installed
+# 9. Uninstalled while up (the probe ran codex, so bash hashed its path: that must not keep it), then not installed
+daemon_up
+start
+until_ '[ "$(state)" = up ]'
+rm "$T/bin/codex"
+until_ '[ "$(state)" = absent ]'
+check "codex removed while up: absent" "$(state)" absent
+stop
+daemon_kill
 PATH=/usr/bin:/bin start
 sleep 0.5
 check "codex not on PATH: absent" "$(state)" absent

@@ -27,7 +27,7 @@ function nudge(why) {
 	if (timer) return;
 	timer = setTimeout(() => {
 		timer = null;
-		try { fs.writeSync(3, "nudge claude\n"); } catch { process.exit(3); } // watcher gone
+		try { fs.writeSync(3, "nudge claude\n"); } catch {} // fd 3 is held open read-write: can't fail; the ppid check ends us
 	}, coalesceMs);
 }
 function fingerprint(file) {
@@ -108,7 +108,9 @@ claude_probe() {
 claude_start() {
 	claude_bin=$(command -v claude || echo "$HOME/.local/bin/claude")
 	if [ -z "${DECK_NO_NOTIFY:-}" ] && command -v node >/dev/null; then
-		node -e "$NOTIFY" "$CLAUDE_DIR" 50 </dev/null >/dev/null &
+		if [ -n "${DECK_NOTIFY_DEBUG:-}" ]; then node -e "$NOTIFY" "$CLAUDE_DIR" 50 </dev/null >/dev/null &
+		else node -e "$NOTIFY" "$CLAUDE_DIR" 50 </dev/null >/dev/null 2>&1 &
+		fi
 		claude_notifier=$!
 	fi
 }

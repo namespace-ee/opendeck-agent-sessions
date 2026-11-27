@@ -1,5 +1,8 @@
 # opendeck-sbx-claude-code — design check (2026-11-26)
 
+> Historical: the first design check. Hooks, `watcher/deck-watch.sh` and per-agent feeds it mentions are
+> gone; the current design is in `spec.md`.
+
 Verdict: **the design holds, with four required changes** (marked ⚠). Tested live inside sandbox `deck`
 (Claude Code 2.1.332) for everything in-sandbox; host-side items come from docs/source research
 (`research/host-side.md`) and still need `./host-checks.sh` on the laptop.

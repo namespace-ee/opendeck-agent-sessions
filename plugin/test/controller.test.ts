@@ -18,7 +18,7 @@ interface FakeChannel { agent: string; env: string; sink: ChannelSink; alive: bo
 const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
 
 /** Agents: "claude" is a line agent, "codex" a stream agent (as the real ones). */
-function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean; heartbeatMs?: number; watcherRefreshMs?: number; noClients?: boolean } = {}) {
+function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean; heartbeatMs?: number; watcherRefreshMs?: number; noClients?: boolean; slowStop?: boolean } = {}) {
 	const ids = opts.agents ?? ["claude"];
 	let now = 1_000_000;
 	let lastUsed = now;
@@ -43,7 +43,6 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 			return clientsUnknown ? null : others + live();
 		},
 		label: (env) => `[${env}]`,
-		run: async () => { throw new Error("the controller runs no short commands"); },
 		spawn: (env, argv): Proc => {
 			started.push(env);
 			const stdin: string[] = [];
@@ -57,7 +56,7 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 				stdin: new Writable({ write(chunk, _e, cb) { stdin.push(String(chunk)); cb(); } }),
 				stdout: w.stdout,
 				onExit: (cb) => { onExit = cb; },
-				stop: () => { stopped.push(env); w.exit(143); },
+				stop: () => { stopped.push(env); if (!opts.slowStop) w.exit(143); },
 			};
 		},
 		interactiveArgv: (env, argv) => ["host-exec", env, ...argv],
@@ -69,7 +68,8 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 				open: (_h, env, _o, sink) => {
 					const ch: FakeChannel = { agent: id, env, sink, alive: true, silent: false, exit: (c) => { if (!ch.alive) return; ch.alive = false; sink.exit(c); } };
 					channels.push(ch);
-					return { stop: () => { stopped.push(`${env}:${id}`); ch.exit(143); } };
+					// slowStop: like a real proxy, it exits a moment after being told to (the test calls exit)
+					return { stop: () => { stopped.push(`${env}:${id}`); if (!opts.slowStop) ch.exit(143); } };
 				},
 				attachArgv: (sid) => [`${id}-attach`, sid],
 			}
@@ -441,6 +441,46 @@ test("a stream agent reported down closes its channel; one reported up right aft
 	r.advance(6000);
 	await r.c.tick();
 	assert.equal(r.channels.length, 3);
+	r.c.stop();
+});
+
+test("a channel that keeps ending before it reports (daemon answers, proxy fails): reopen backoff doubles; a report resets it", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
+	await running(r);
+	const failAndAnswerUp = () => { r.channels.at(-1)!.exit(1); r.agents({ claude: "up", codex: "up" }); };
+	failAndAnswerUp(); // 1st failure: 5 s
+	r.advance(4000); await r.c.tick(); assert.equal(r.channels.length, 1);
+	r.advance(1500); await r.c.tick(); assert.equal(r.channels.length, 2);
+	failAndAnswerUp(); // 2nd in a row: 10 s
+	r.advance(9000); await r.c.tick(); assert.equal(r.channels.length, 2, "within 10 s");
+	r.advance(1500); await r.c.tick(); assert.equal(r.channels.length, 3);
+	failAndAnswerUp(); // 3rd: 20 s
+	r.advance(19_000); await r.c.tick(); assert.equal(r.channels.length, 3, "within 20 s");
+	r.advance(1500); await r.c.tick(); assert.equal(r.channels.length, 4);
+	r.snap("working", "x1", "codex"); // it works now
+	failAndAnswerUp(); // ended after reporting: back to 5 s
+	r.advance(5500); await r.c.tick(); assert.equal(r.channels.length, 5);
+	r.c.stop();
+});
+
+test("a channel we closed is reopened as soon as it has exited if its agent is up again meanwhile", async () => {
+	const r = setup("running", { agents: ["claude", "codex"], slowStop: true });
+	await running(r);
+	r.agents({ claude: "up", codex: "down" }); // closing; the proxy takes a moment to exit
+	r.agents({ claude: "up", codex: "up" });
+	assert.equal(r.channels.length, 1, "the old one is still exiting");
+	r.channels[0].exit(143);
+	assert.equal(r.channels.length, 2, "reopened on its exit, not at the next round");
+	r.c.stop();
+});
+
+test("an idle stop reopens nothing, even if a channel exits before the watcher does", async () => {
+	const r = setup("running", { agents: ["claude", "codex"], slowStop: true });
+	await pastX(r);
+	await r.c.tick(); // idle stop: both told to stop, both still exiting
+	r.channels[0].exit(143); // the channel exits first, while the watcher is still there
+	assert.equal(r.channels.length, 1, "not reopened");
+	r.watchers[0].exit(143);
 	r.c.stop();
 });
 

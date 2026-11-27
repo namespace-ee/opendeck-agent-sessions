@@ -82,6 +82,10 @@ interface AgentRun {
 	channelStopping?: boolean;
 	/** When it ended on its own: reopen only after a backoff. */
 	channelExitedAt: number | null;
+	/** Channels in a row that ended on their own before reporting sessions: each doubles the reopen backoff. */
+	channelFailures: number;
+	/** The open channel has reported sessions. */
+	channelReported?: boolean;
 	channelLastLineAt: number;
 }
 
@@ -111,6 +115,9 @@ const envKey = (e: Env): string => `${e.host.id}/${e.info.name}`;
 const HEARTBEAT_SLACK_MS = 30_000;
 const graceMs = (heartbeatMs: number): number => 2 * heartbeatMs + HEARTBEAT_SLACK_MS;
 const RESTART_BACKOFF_MS = 5_000;
+/** A channel that keeps failing (its daemon answers, its proxy doesn't) is retried at most this rarely. */
+const CHANNEL_BACKOFF_MAX_MS = 5 * 60_000;
+const channelBackoffMs = (r: AgentRun): number => Math.min(RESTART_BACKOFF_MS * 2 ** Math.max(0, r.channelFailures - 1), CHANNEL_BACKOFF_MAX_MS);
 /** sbx stops a sandbox 30 s after its last exec ends; one list round (30 s) and slack on top. */
 const SLEEP_GRACE_MS = 90_000;
 
@@ -411,6 +418,7 @@ export class Controller {
 			if (!env.watcher && (env.watcherExitedAt === null || now - env.watcherExitedAt >= RESTART_BACKOFF_MS)) this.startWatcher(env);
 			for (const r of env.agents) this.openChannel(env, r);
 		} else if (d.action === "idle") {
+			for (const r of env.agents) r.state = undefined; // nothing reopens while they all end
 			if (env.watcher) {
 				env.watcher.stopping = true;
 				env.watcher.proc.stop();
@@ -449,6 +457,7 @@ export class Controller {
 					sessions: [],
 					online: false,
 					channelExitedAt: null,
+					channelFailures: 0,
 					channelLastLineAt: 0,
 				})),
 			};
@@ -550,15 +559,18 @@ export class Controller {
 		const agent = r.agent;
 		if (agent.kind !== "stream" || !env.watcher || r.state !== "up" || r.channel) return;
 		const now = this.d.now();
-		if (r.channelExitedAt !== null && now - r.channelExitedAt < RESTART_BACKOFF_MS) return;
+		if (r.channelExitedAt !== null && now - r.channelExitedAt < channelBackoffMs(r)) return;
 		this.d.log(`${r.key}: opening channel`);
 		r.channelLastLineAt = now;
 		r.channelExitedAt = null;
 		r.channelStopping = false;
+		r.channelReported = false;
 		const ch: Channel = agent.open(env.host, env.info.name, { retainMs: () => this.settings.timeoutMinutes * 60_000 }, {
 			snapshot: (sessions) => {
 				if (r.channel !== ch) return;
 				r.channelLastLineAt = this.d.now();
+				r.channelReported = true;
+				r.channelFailures = 0;
 				this.onSessions(env, r, sessions);
 			},
 			heartbeat: () => {
@@ -585,12 +597,16 @@ export class Controller {
 		const stopping = !!r.channelStopping;
 		r.channelStopping = false;
 		r.channelExitedAt = stopping ? null : this.d.now();
-		this.d.log(`${r.key}: channel ended (${code}${stopping ? ", closed" : ""})`);
-		if (!stopping && env.watcher) {
+		if (!stopping) r.channelFailures = r.channelReported ? 1 : r.channelFailures + 1;
+		const retry = r.channelFailures > 1 ? `; ${r.channelFailures} in a row without sessions, next try in ${channelBackoffMs(r) / 1000} s` : "";
+		this.d.log(`${r.key}: channel ended (${code}${stopping ? ", closed" : ""})${stopping ? "" : retry}`);
+		if (stopping) {
+			this.openChannel(env, r); // up again while it was closing
+		} else if (env.watcher) {
 			// Ended on its own (e.g. its daemon went away): unknown until the watcher has checked again.
 			r.state = undefined;
 			env.watcher.proc.stdin.write(`probe ${r.agent.id}\n`);
-			if (this.ready) setTimeout(() => void this.tick(), RESTART_BACKOFF_MS + 200).unref?.();
+			if (this.ready) setTimeout(() => void this.tick(), channelBackoffMs(r) + 200).unref?.();
 		}
 		this.update();
 	}

@@ -23,7 +23,7 @@ FIFO="${DECK_FIFO:-$WATCH_DIR/fifo}"
 exec 3<>"$FIFO"
 main=$$
 exec 4<&0
-{ while IFS= read -r l; do printf 'cmd %s\n' "$l" >&3; done; kill -TERM "$main" 2>/dev/null; } <&4 &
+{ while IFS= read -r l; do printf 'cmd %s\n' "$l" >&3; done; kill -TERM "$main" 2>/dev/null; } <&4 >/dev/null 2>&1 &
 helper=$!
 exec 4<&- 0</dev/null
 trap 'exit 0' TERM INT HUP
@@ -49,13 +49,18 @@ report() {
 # Probes every agent; reports if a state changed (or $1 = force).
 probe_all() {
 	local a v changed=${1:-0}
+	hash -r # `command -v` must see an agent removed or installed since the last probe
 	for a in $AGENTS; do
 		"${a}_probe"
 		v="st_$a"
 		[ "$PROBE" = "${!v:-}" ] && continue
 		[ "${!v:-}" = up ] && declare -F "${a}_stop" >/dev/null && "${a}_stop"
 		printf -v "$v" '%s' "$PROBE"
-		[ "$PROBE" = up ] && declare -F "${a}_start" >/dev/null && "${a}_start"
+		if [ "$PROBE" = up ]; then
+			unset "prev_$a" # the plugin dropped its sessions when it left up: report them again
+			printf -v "nudge_$a" 1
+			declare -F "${a}_start" >/dev/null && "${a}_start"
+		fi
 		changed=1
 	done
 	[ "$changed" = 1 ] && report

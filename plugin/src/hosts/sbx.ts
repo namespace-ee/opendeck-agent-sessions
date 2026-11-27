@@ -2,7 +2,7 @@
 // the watcher and channels are long-lived `sbx exec -i <sandbox> …` whose liveness the controller tracks by heartbeat.
 import { parseSbxInspect, parseSbxLs } from "../core/sbx.ts";
 import type { Clients, EnvInfo } from "../core/lifetime.ts";
-import { run, spawnProc, type Proc, type RunResult } from "../sys/proc.ts";
+import { run, spawnProc, type Proc } from "../sys/proc.ts";
 import type { HostAdapter, HostPolicy } from "./host.ts";
 
 export class SbxHost implements HostAdapter {
@@ -32,9 +32,6 @@ export class SbxHost implements HostAdapter {
 		return env;
 	}
 
-	run(env: string, argv: string[], timeoutSec: number): Promise<RunResult> {
-		return run([this.sbx, "exec", "-i", env, ...argv], { timeoutSec, killAfterSec: 2, foreground: true });
-	}
 
 	spawn(env: string, argv: string[]): Proc {
 		return spawnProc([this.sbx, "exec", "-i", env, ...argv]);
