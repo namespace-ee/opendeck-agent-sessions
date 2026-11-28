@@ -7,7 +7,7 @@
 // /proc/<pid>/stat: set at fork, unchanged by exec), and every operation checks both before acting.
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../sys/proc.ts";
 import type { UiAdapter, WindowRef } from "./ui.ts";
@@ -73,7 +73,7 @@ export class Plasma6Ui implements UiAdapter {
 	}
 
 	async open(title: string, argv: string[]): Promise<WindowRef | undefined> {
-		const p = spawn(this.cfg.konsole, ["--separate", "-p", `tabtitle=${title}`, "-e", ...argv], { detached: true, stdio: "ignore" });
+		const p = spawn(this.cfg.konsole, ["--separate", "--workdir", homedir(), "-p", `tabtitle=${title}`, "-e", ...argv], { detached: true, stdio: "ignore" });
 		p.on("error", () => {});
 		p.unref();
 		if (!p.pid) return undefined;

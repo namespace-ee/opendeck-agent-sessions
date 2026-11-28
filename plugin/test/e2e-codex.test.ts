@@ -109,7 +109,7 @@ test("short press on the Codex key opens codex resume through sbx in Konsole", a
 	od.keyUp("k01");
 	await od.waitFor(() => logLines().some((l) => l.startsWith("konsole ")), 5000, "konsole launch");
 	const launch = logLines().find((l) => l.startsWith("konsole "))!;
-	assert.match(launch, new RegExp(`^konsole \\d+ --separate -p tabtitle=local • Write about bridges • blocked -e \\S+/sbx exec -it local codex resume ${THREAD} --remote unix://$`));
+	assert.match(launch, new RegExp(`^konsole \\d+ --separate --workdir \\S+/home -p tabtitle=local • Write about bridges • blocked -e \\S+/sbx exec -it local codex resume ${THREAD} --remote unix://$`));
 });
 
 test("a finished thread the daemon unloads stays on its key as done", async () => {
