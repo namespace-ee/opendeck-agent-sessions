@@ -144,7 +144,7 @@ for it. A long press is the escape hatch when a window has drifted.
   `/exit` switch to agent view (a long press fixes it). Codex: Ctrl+C → *Run in background*; Ctrl+C then
   Enter cancels the turn.
 
-Settings panel: X (1–1440 min), list interval (10–600 s), long press (200–3000 ms).
+Settings panel: X (1–1440 min), long press (200–3000 ms).
 
 ## Verified and open
 

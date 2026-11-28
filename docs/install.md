@@ -1,7 +1,7 @@
 # Installing the plugin
 
 Needs: OpenDeck 2.14+, Node ≥ 20 on the laptop (OpenDeck runs the plugin with the system `node`),
-`sbx`, Konsole, KWin (Plasma 6, `qdbus6`). In the sandboxes: Claude Code, Codex CLI (0.157+, logged in
+`sbx`, `setpriv` (util-linux), Konsole, KWin (Plasma 6, `qdbus6`). In the sandboxes: Claude Code, Codex CLI (0.157+, logged in
 once per sandbox with `codex login`), or both. For a deck without hardware see `virtual-deck.md`.
 
 ## Install or update

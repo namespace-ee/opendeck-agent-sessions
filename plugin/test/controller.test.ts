@@ -21,8 +21,11 @@ const session = (id: string, state: string): AgentSession => ({ id, sessionId: `
 function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: number; watcherRefreshMs?: number; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean; quietFollow?: boolean } = {}) {
 	const ids = opts.agents ?? ["claude"];
 	let now = 1_000_000;
-	let sbStatus = status as "running" | "stopped";
-	const feeds = new Map<string, (envs: Array<{ name: string; status: "running" | "stopped" }>) => void>(); // hosts being followed
+	type Status = "running" | "stopped" | "unknown";
+	let sbStatus = status as Status;
+	const statusOf = new Map<string, Status>(); // per host, over sbStatus
+	let quiet = !!opts.quietFollow;
+	const feeds = new Map<string, (envs: Array<{ name: string; status: Status }>) => void>(); // hosts being followed
 	const started: string[] = []; // env of every watcher started
 	const startedOn: string[] = []; // its host
 	// Hold watcherDir() open, to change things while a watcher start waits for it.
@@ -37,7 +40,7 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 		name: `Fake ${hid}`,
 		watch: (onChange) => {
 			feeds.set(hid, onChange);
-			if (!opts.quietFollow) onChange([{ name: "a", status: sbStatus }]);
+			if (!quiet) onChange([{ name: "a", status: statusOf.get(hid) ?? sbStatus }]);
 			return () => feeds.delete(hid);
 		},
 		label: (env) => `[${env}]`,
@@ -124,7 +127,13 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 			}
 		},
 		/** The host reports a new status, as `sbx events` would. */
-		setStatus: (s: "running" | "stopped") => { sbStatus = s; for (const f of feeds.values()) f([{ name: "a", status: s }]); },
+		setStatus: (s: Status, hid?: string) => {
+			if (hid) statusOf.set(hid, s);
+			else { sbStatus = s; statusOf.clear(); }
+			for (const [h, f] of feeds) if (!hid || h === hid) f([{ name: "a", status: s }]);
+		},
+		/** The host stays silent when followed, as `sbx events` before its snapshot. */
+		setQuiet: (q: boolean) => { quiet = q; },
 	};
 }
 
@@ -210,6 +219,21 @@ test("the host reporting the sandbox started starts its watcher at once; stopped
 	r.advance(10_000);
 	await r.c.tick();
 	assert.equal(r.started.length, 1, "no exec into a stopped sandbox");
+	r.c.stop();
+});
+
+test("a host change during a round runs one more round: a sandbox started meanwhile is watched at once", async () => {
+	const r = setup("running", { hosts: ["fh", "gh"] });
+	r.setStatus("stopped", "gh");
+	const release = r.holdDir();
+	r.c.keyAppeared("k0", 0, 0);
+	r.c.load({});
+	const round = r.c.tick(); // waits in fh/a's watcher dir
+	await new Promise((res) => setImmediate(res));
+	r.setStatus("running", "gh");
+	release();
+	await round;
+	assert.deepEqual([...r.startedOn].sort(), ["fh", "gh"]);
 	r.c.stop();
 });
 
@@ -468,8 +492,8 @@ test("turned off: its watcher and channels stop for good, its keys are freed at 
 	r.c.stop();
 });
 
-test("turned off, or the last key gone, while a watcher start waits for its dir: no watcher starts", async () => {
-	for (const change of ["host off", "no key"]) {
+test("turned off, the last key gone, gone and back, or the host lost track, while a watcher start waits for its dir: no watcher starts", async () => {
+	for (const change of ["host off", "no key", "key gone and back", "unknown"]) {
 		const r = setup();
 		const release = r.holdDir();
 		r.c.keyAppeared("k0", 0, 0);
@@ -477,7 +501,12 @@ test("turned off, or the last key gone, while a watcher start waits for its dir:
 		const round = r.c.tick();
 		await new Promise((res) => setImmediate(res));
 		if (change === "host off") r.c.updateSettings({ hosts: { fh: false } });
+		else if (change === "unknown") r.setStatus("unknown");
 		else r.c.keyDisappeared("k0");
+		if (change === "key gone and back") {
+			r.setQuiet(true);
+			r.c.keyAppeared("k0", 0, 0);
+		}
 		release();
 		await round;
 		assert.deepEqual(r.started, [], change);

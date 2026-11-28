@@ -37,6 +37,7 @@ export class SbxHost implements HostAdapter {
 			const feed = new SbxLifecycle();
 			proc = p;
 			createInterface({ input: p.stdout }).on("line", (line) => {
+				if (stopped || proc !== p) return; // buffered after stop()
 				const envs = feed.line(line);
 				if (!envs) return;
 				lastEnd = "";

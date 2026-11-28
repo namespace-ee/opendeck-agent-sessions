@@ -150,6 +150,7 @@ export class Controller {
 	private hostSummary = new Map<string, string>();
 	private unwatch = new Map<string, () => void>();
 	private inflight: Promise<void> | undefined;
+	private again = false;
 	private readonly d: Deps;
 	private readonly hostById: Map<string, HostAdapter>;
 	private readonly agentById: Map<string, AgentAdapter>;
@@ -456,9 +457,18 @@ export class Controller {
 
 	// ── environments, watchers and channels ────────────────────────────
 
-	/** Rounds never overlap: a call during a round waits for it. */
+	/** Rounds never overlap: a call during a round waits for it, and one more round follows. */
 	tick(): Promise<void> {
-		this.inflight ??= this.round().finally(() => (this.inflight = undefined));
+		if (this.inflight) {
+			this.again = true;
+			return this.inflight;
+		}
+		this.inflight = (async () => {
+			do {
+				this.again = false;
+				await this.round();
+			} while (this.again);
+		})().finally(() => (this.inflight = undefined));
 		return this.inflight;
 	}
 
@@ -550,7 +560,7 @@ export class Controller {
 			env.watcherExitedAt = this.d.now(); // try again after the backoff
 			return;
 		}
-		if (!this.current(env) || env.watcher || !this.watching()) return; // changed while it waited
+		if (!this.current(env) || env.watcher || !this.watching() || env.info.status !== "running") return; // changed while it waited
 		const argv = ["env", `DECK_AGENTS=${this.d.agents.map((a) => a.id).join(" ")}`, `DECK_REFRESH=${this.watcherRefreshMs / 1000}`, "bash", `${dir}/env.sh`];
 		this.d.log(`${envKey(env)}: starting watcher`);
 		const w: Watcher = { proc: env.host.spawn(env.info.name, argv), stopping: false, lastLineAt: this.d.now() };

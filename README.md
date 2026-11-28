@@ -55,8 +55,7 @@ Things that cost time to find out. Record new ones here.
 - **Who holds a sandbox awake:** `sbx inspect <sandbox> --json` → `sessions`, the daemon's own count of
   `sbx exec` clients; it matches `pgrep -af 'sbx (exec|run)'` on the laptop.
   Don't count processes inside the sandbox: exec'd processes can outlive their closed `sbx exec`.
-- **sbx timing:** a sandbox stops ~30 s after its last exec ends; idle execs are never timed out;
-  `last_used_at` moves only when a new exec starts, never while an attach window stays open.
+- **sbx timing:** a sandbox stops ~30 s after its last exec ends; idle execs are never timed out.
 - **Behaviour that stops on its own** (the deck letting go of a sandbox, a channel giving up) is a design
   decision: state its rules in `docs/install.md` and agree on them before building or changing it. When
   logic is replaced, remove the old path entirely.
