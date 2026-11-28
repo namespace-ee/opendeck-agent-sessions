@@ -39,7 +39,6 @@ let pending: Persisted | undefined;
 const controller = new Controller({
 	now: () => Date.now(),
 	setImage: (c, img) => client.setImage(c, img),
-	showAlert: (c) => client.showAlert(c),
 	persist: (p) => {
 		pending = p;
 		persistTimer ??= setTimeout(() => {

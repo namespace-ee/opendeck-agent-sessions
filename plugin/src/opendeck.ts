@@ -90,9 +90,6 @@ export class OpenDeckClient {
 	setTitle(context: string, title: string): void {
 		this.send({ event: "setTitle", context, payload: { title, target: 0 } });
 	}
-	showAlert(context: string): void {
-		this.send({ event: "showAlert", context });
-	}
 	getGlobalSettings(): void {
 		this.send({ event: "getGlobalSettings", context: this.args.pluginUUID });
 	}
