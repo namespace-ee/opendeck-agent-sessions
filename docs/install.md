@@ -82,7 +82,9 @@ The plugin log says why: `idle stop: no other client`, `kept past X: 2 other cli
 
 ## Keys and windows
 
-- Short press: focus the session's Konsole window, or open one attached to it.
+- Short press: focus the session's Konsole window, or open one attached to it. On a stopped (dark red)
+  session it replaces the window, like a long press: the attach in a window opened before the stop is dead,
+  and a fresh one resumes the session.
 - Long press (hold ≥ 600 ms by default): close that window and open a fresh attach.
 - Swap two keys: press two Agent session keys together (the second within the long-press time) and
   hold both for the long-press time. Their sessions swap places; onto an empty key, the session moves

@@ -123,7 +123,7 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 		else say({ t: "snap", agent: agentId, sessions: [session(id, state)] });
 	};
 	return {
-		c, started, startedOn, stopped, watchers, channels, opened, clientCalls, say, agents, snap,
+		c, ui, started, startedOn, stopped, watchers, channels, opened, clientCalls, say, agents, snap,
 		holdList: () => gate((p) => (listGate = p)),
 		listCalls,
 		holdClients: () => gate((p) => (clientsGate = p)),
@@ -412,6 +412,34 @@ test("a short press opens the UI on the host's interactive wrapper around the ag
 	await new Promise((res) => setImmediate(res));
 	assert.deepEqual(r.opened, [{ title: "[a] • s1 • working", argv: ["host-exec", "a", "claude-attach", "s1"] }]);
 	assert.deepEqual(r.persisted().windows, { "s1-uuid": "w:1" }, "window handle saved as the UI returned it");
+	r.c.stop();
+});
+
+test("a short press on a stopped session replaces its open window (its attach client died with the agent); on a live one it only focuses", async () => {
+	const r = setup();
+	const closed: string[] = [];
+	const focused: string[] = [];
+	const { ui } = r;
+	ui.isOpen = (ref) => ref !== undefined && !closed.includes(ref);
+	ui.close = (ref) => { closed.push(ref); };
+	ui.focus = async (ref) => { focused.push(ref); };
+	const press = async () => {
+		r.c.keyDown("k0");
+		r.c.keyUp("k0");
+		await new Promise((res) => setImmediate(res));
+	};
+	r.c.keyAppeared("k0", 0, 0);
+	await running(r);
+	r.snap("working");
+	await press(); // opens w:1
+	await press();
+	assert.deepEqual(focused, ["w:1"], "live session: the open window is focused");
+	assert.equal(r.opened.length, 1);
+	r.snap("stopped"); // e.g. `claude daemon stop --any`
+	await press();
+	assert.deepEqual(closed, ["w:1"], "the dead window is closed");
+	assert.deepEqual(r.opened.at(-1), { title: "[a] • s1 • stopped", argv: ["host-exec", "a", "claude-attach", "s1"] }, "and a fresh attach opened");
+	assert.deepEqual(r.persisted().windows, { "s1-uuid": "w:2" });
 	r.c.stop();
 });
 

@@ -20,7 +20,7 @@ the session's state and, when pressed, focuses its window or opens one attached 
    across plugin restarts.
 4. An inactive session frees its key after a configurable time X.
 5. Colour each key by state: working, blocked, done, failed, stopped; offline when its agent can't be followed.
-6. Short press: focus the session's Konsole window, or open one attached to it.
+6. Short press: focus the session's Konsole window, or open one attached to it (on a stopped session, replace its window).
 7. Long press: replace that window with a fresh attach.
 8. Push-based: changes arrive on long-lived execs, low CPU while idle.
 9. Never wake a stopped sandbox; hold one up only while a session needs it.
@@ -136,6 +136,9 @@ for it. A long press is the escape hatch when a window has drifted.
 - **Short press:** if the window lives, a one-shot KWin script sets `workspace.activeWindow` to the
   window with that `pid`. Otherwise open `konsole --separate -p tabtitle=… -e sbx exec -it <sandbox>
   <attach>`: `claude attach <id>` or `codex resume <id> --remote unix://`. Offline keys only flash.
+  On a **stopped** session a live window is replaced, as by a long press: its attach client outlived the
+  agent (`claude daemon stop` leaves `claude attach` running, hung, never reconnecting), and a fresh
+  attach is what resumes the session.
 - **Long press** (600 ms): close that window and open a fresh attach.
 - **Title** `<sandbox> • <name> • <state>` follows the session through the window's D-Bus name
   `org.kde.konsole-<pid>`; while blocked, its taskbar entry asks for attention without taking focus.

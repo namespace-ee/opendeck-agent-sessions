@@ -374,6 +374,11 @@ export class Controller {
 		if (e.state === "offline") return this.d.showAlert(context);
 		if (this.opening.has(sid)) return;
 		const ref = this.windows[sid];
+		// Stopped: the agent's side of the session is gone (Claude: `claude daemon stop`; Codex: its daemon
+		// went away). A window opened before that still runs its attach client, which neither exits nor
+		// recovers, so focusing it would show a dead window. Replace it, as a long press would: a fresh attach
+		// resumes the session.
+		if (e.state === "stopped" && this.d.ui.isOpen(ref)) return this.longPress(context);
 		if (this.d.ui.isOpen(ref)) {
 			try {
 				await this.d.ui.focus(ref);

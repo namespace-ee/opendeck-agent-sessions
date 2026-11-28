@@ -55,6 +55,10 @@ Things that cost time to find out. Record new ones here.
 - **Who holds a sandbox awake:** `sbx inspect <sandbox> --json` → `sessions`, the daemon's own count of
   `sbx exec` clients (the deck's watcher and Codex proxy included); it matches `pgrep -af 'sbx (exec|run)'` on the laptop.
   Don't count processes inside the sandbox: exec'd processes can outlive their closed `sbx exec`.
+- **`claude daemon stop` leaves attach windows dead.** A `claude attach` connected when the daemon stops
+  neither exits nor reconnects (typing restarts the daemon but resumes nothing), so its Konsole window
+  stays open on a hung client. A fresh `claude attach <id>` resumes the stopped session; that is why a
+  short press on a stopped key replaces its window instead of focusing it.
 - **sbx timing:** a sandbox stops ~30 s after its last exec ends; idle execs are never timed out;
   `last_used_at` moves only when a new exec starts, never while an attach window stays open.
 - **Behaviour that stops on its own** (the deck letting go of a sandbox, a channel giving up) is a design
