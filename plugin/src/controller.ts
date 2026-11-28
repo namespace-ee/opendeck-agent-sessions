@@ -413,7 +413,7 @@ export class Controller {
 		const title = this.d.ui.windowTitle(host.label(e.env), e.name, e.state);
 		this.opening.add(sid);
 		try {
-			const ref = await this.d.ui.open(title, host.interactiveArgv(e.env, agent.attachArgv(e.id)));
+			const ref = await this.d.ui.open(title, host.interactiveArgv(e.env, agent.attachArgv(e.id), e.cwd), e.cwd);
 			if (ref) {
 				this.windows[sid] = ref;
 				// Title is set at launch; a window opened on a blocked session needs no attention: you just opened it.

@@ -6,7 +6,7 @@
 // - A finished thread is unloaded 60 s after its last client leaves (status → notLoaded, then thread/closed),
 //   so the model keeps it as done/failed for `retainMs` (the deck's timeout X) to behave like Claude's sessions.
 // - A reload through `codex resume` sends thread/status/changed but no thread/started: unknown ids are read.
-import type { AgentSession, SessionState } from "./types.ts";
+import { cwdOf, type AgentSession, type SessionState } from "./types.ts";
 
 export type ThreadStatus = { type: "notLoaded" | "idle" | "systemError" } | { type: "active"; activeFlags: string[] } | { type: string };
 
@@ -21,12 +21,14 @@ export interface ThreadInfo {
 	parentThreadId?: string | null;
 	ephemeral?: boolean;
 	originator?: string | null;
+	cwd?: string;
 }
 
 interface Tracked {
 	id: string;
 	name: string;
 	createdAtMs: number;
+	cwd?: string;
 	/** Last status while loaded (never notLoaded). */
 	status: ThreadStatus;
 	lastTurnFailed: boolean;
@@ -81,6 +83,7 @@ export class CodexModel {
 			id: t.id,
 			name: displayName(t),
 			createdAtMs: (t.createdAt ?? 0) * 1000,
+			...cwdOf({ cwd: t.cwd ?? prev?.cwd }),
 			status: prev?.status ?? { type: "idle" },
 			lastTurnFailed: prev?.lastTurnFailed ?? false,
 			closedAt: prev?.closedAt ?? null,
@@ -97,7 +100,7 @@ export class CodexModel {
 			if (t.status && t.status.type !== "notLoaded") continue; // loaded ones come from thread/loaded/list
 			const updated = (t.updatedAt ?? 0) * 1000;
 			if (now - updated >= this.retainMs()) continue;
-			this.threads.set(t.id, { id: t.id, name: displayName(t), createdAtMs: (t.createdAt ?? 0) * 1000, status: { type: "idle" }, lastTurnFailed: false, closedAt: updated });
+			this.threads.set(t.id, { id: t.id, name: displayName(t), createdAtMs: (t.createdAt ?? 0) * 1000, ...cwdOf(t), status: { type: "idle" }, lastTurnFailed: false, closedAt: updated });
 		}
 	}
 
@@ -151,7 +154,7 @@ export class CodexModel {
 				this.threads.delete(id);
 				continue;
 			}
-			out.push({ id, sessionId: id, name: t.name, startedAt: t.createdAtMs, state: mapState(t) });
+			out.push({ id, sessionId: id, name: t.name, startedAt: t.createdAtMs, state: mapState(t), ...cwdOf(t) });
 		}
 		return out.sort((a, b) => a.startedAt - b.startedAt || a.sessionId.localeCompare(b.sessionId));
 	}

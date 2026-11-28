@@ -123,7 +123,7 @@ claude_tick() {
 	if [ "$1" = 1 ] || { [ $notifying = 0 ] && [ $age -ge "$REFRESH" ]; } || [ $age -ge "$CLAUDE_SAFETY" ]; then
 		claude_read_at=$SECONDS
 		cur=$("$claude_bin" agents --json --all </dev/null 2>/dev/null |
-			jq -c 'map(select(.kind=="background") | {id, sessionId, name, startedAt, state, status}) | sort_by(.startedAt)') || return
+			jq -c 'map(select(.kind=="background") | {id, sessionId, name, startedAt, state, status, cwd}) | sort_by(.startedAt)') || return
 		[ -n "$cur" ] && snap claude "$cur"
 	fi
 }

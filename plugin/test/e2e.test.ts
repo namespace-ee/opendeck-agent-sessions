@@ -2,7 +2,7 @@
 // Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync, readlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync, readlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,10 +18,12 @@ const agentsFile = join(tmp, "agents.json");
 const log = join(tmp, "fake.log");
 const fifo = join(tmp, "claude-watch.fifo");
 const home = join(tmp, "home");
+const proj = join(tmp, "proj"); // the sessions' directory: sandbox workspaces are same-path bind mounts
+mkdirSync(proj);
 
 type Row = { id: string; sessionId: string; name: string; startedAt: number; state: string };
 const row = (id: string, startedAt: number, state: string): Row & { kind: string; status: string; cwd: string } => ({
-	id, sessionId: `${id}-uuid`, name: `task ${id}`, startedAt, state, kind: "background", status: "idle", cwd: "/x",
+	id, sessionId: `${id}-uuid`, name: `task ${id}`, startedAt, state, kind: "background", status: "idle", cwd: proj,
 });
 function setAgents(rows: Row[]): void {
 	writeFileSync(agentsFile, JSON.stringify(rows));
@@ -81,7 +83,9 @@ test("short press opens one attach window for that session", async () => {
 	od.keyUp("k01");
 	await od.waitFor(() => logLines().some((l) => l.startsWith("konsole ")), 5000, "konsole launch");
 	const launch = logLines().find((l) => l.startsWith("konsole "))!;
-	assert.match(launch, /^konsole \d+ --separate -p tabtitle=local • task bbbb2222 • blocked -e \S+\/sbx exec -it local claude attach bbbb2222$/);
+	assert.match(launch, /^konsole \d+ --separate --workdir \S+ -p tabtitle=local • task bbbb2222 • blocked -e \S+\/sbx exec -it -w \S+ local claude attach bbbb2222$/);
+	assert.ok(launch.includes(` --workdir ${proj} `), "Konsole starts in the session's directory");
+	assert.ok(launch.includes(` exec -it -w ${proj} local `), "and so does the attach, inside the sandbox");
 });
 
 test("second short press focuses that window through a one-shot KWin script", async () => {

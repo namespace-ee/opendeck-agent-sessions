@@ -22,6 +22,8 @@ test("Claude sessions: malformed rows skipped, unknown state is working, missing
 	assert.equal(r[0].state, "working");
 	assert.equal(r[0].name, "a");
 	assert.deepEqual(parseClaudeSessions("nope"), []);
+	assert.equal(parseClaudeSessions([{ id: "a", sessionId: "a1", state: "done", cwd: "/w" }])[0].cwd, "/w");
+	assert.ok(!("cwd" in parseClaudeSessions([{ id: "a", sessionId: "a1", state: "done", cwd: 5 }])[0]), "non-string cwd dropped");
 });
 
 test("parses real sbx ls --format json output", () => {

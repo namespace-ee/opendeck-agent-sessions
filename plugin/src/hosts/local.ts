@@ -44,6 +44,7 @@ export class LocalHost implements HostAdapter {
 		return spawnProc([...this.prefix, ...argv]);
 	}
 
+	/** No cwd: commands run on this computer, so the terminal's own directory (the UI's `open`) is theirs. */
 	interactiveArgv(_env: string, argv: string[]): string[] {
 		return [...this.prefix, ...argv];
 	}

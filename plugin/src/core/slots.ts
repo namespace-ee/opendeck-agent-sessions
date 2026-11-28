@@ -1,5 +1,5 @@
 // Sticky slot assignment. The sort decides where a NEW session lands; a shown session never moves.
-import { originKey, isLive, type KeyPos, type KeyState, type Origin, type Session } from "./types.ts";
+import { cwdOf, originKey, isLive, type KeyPos, type KeyState, type Origin, type Session } from "./types.ts";
 
 /** Per tracked session; persisted in the plugin's global settings. */
 export interface SlotEntry extends Origin {
@@ -8,6 +8,8 @@ export interface SlotEntry extends Origin {
 	id: string;
 	name: string;
 	state: KeyState;
+	/** Where the session runs (Session.cwd); attach windows open there. */
+	cwd?: string;
 	/** Epoch ms when it last entered a non-live state; null while working/blocked. */
 	inactiveSince: number | null;
 }
@@ -78,7 +80,7 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 			slots[sid] = { ...e, slot: null, state, inactiveSince };
 			continue;
 		}
-		slots[sid] = { slot, ...origin(e), id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince };
+		slots[sid] = { slot, ...origin(e), id: s?.id ?? e.id, name: s?.name ?? e.name, ...cwdOf(s ?? e), state, inactiveSince };
 		if (slot !== null) used.add(slot);
 	}
 
@@ -88,7 +90,7 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 	for (const s of sessions) {
 		if (s.sessionId in prev) continue;
 		if (isLive(s.state)) candidates.push(s);
-		else slots[s.sessionId] = { slot: null, ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: now };
+		else slots[s.sessionId] = { slot: null, ...origin(s), id: s.id, name: s.name, ...cwdOf(s), state: s.state, inactiveSince: now };
 	}
 
 	// 3. Fill free keys in sort order. Spec (Overflow): when keys are scarce, a waiting blocked session
@@ -102,13 +104,13 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 	}
 	const winnerSet = new Set(winners);
 	[...winners].sort(byPlacement).forEach((s, i) => {
-		slots[s.sessionId] = { slot: free[i], ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: isLive(s.state) ? null : now };
+		slots[s.sessionId] = { slot: free[i], ...origin(s), id: s.id, name: s.name, ...cwdOf(s), state: s.state, inactiveSince: isLive(s.state) ? null : now };
 	});
 	// Losers are still tracked (slot null) so a non-live one doesn't grab a key on a later snapshot.
 	const waiting: Session[] = [];
 	for (const s of candidates) {
 		if (winnerSet.has(s)) continue;
-		slots[s.sessionId] = { slot: null, ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: isLive(s.state) ? null : now };
+		slots[s.sessionId] = { slot: null, ...origin(s), id: s.id, name: s.name, ...cwdOf(s), state: s.state, inactiveSince: isLive(s.state) ? null : now };
 		if (isLive(s.state)) waiting.push(s);
 	}
 	return { slots, waiting };

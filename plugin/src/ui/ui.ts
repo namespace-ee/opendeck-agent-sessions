@@ -6,8 +6,9 @@ export type WindowRef = string;
 
 export interface UiAdapter {
 	readonly id: string;
-	/** Opens a terminal window titled `title` that runs `argv`. */
-	open(title: string, argv: string[]): Promise<WindowRef | undefined>;
+	/** Opens a terminal window titled `title` that runs `argv`, starting in `cwd` if it is a directory on
+	 *  this computer (else the home directory: never the plugin's own, which agents don't trust). */
+	open(title: string, argv: string[], cwd?: string): Promise<WindowRef | undefined>;
 	/** Synchronous, so key handling stays synchronous; backed by whatever refresh() last saw. */
 	isOpen(ref: WindowRef | undefined): boolean;
 	/** Re-reads which windows exist. Once per round. */

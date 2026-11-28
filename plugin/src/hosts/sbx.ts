@@ -38,7 +38,7 @@ export class SbxHost implements HostAdapter {
 		return spawnProc([this.sbx, "exec", "-i", env, ...argv]);
 	}
 
-	interactiveArgv(env: string, argv: string[]): string[] {
-		return [this.sbx, "exec", "-it", env, ...argv];
+	interactiveArgv(env: string, argv: string[], cwd?: string): string[] {
+		return [this.sbx, "exec", "-it", ...(cwd ? ["-w", cwd] : []), env, ...argv];
 	}
 }

@@ -1,5 +1,5 @@
 // Claude agent: its sessions as the environment watcher reports them (watcher/claude.sh). Pure.
-import type { AgentSession, SessionState } from "./types.ts";
+import { cwdOf, type AgentSession, type SessionState } from "./types.ts";
 
 const STATES: ReadonlySet<string> = new Set(["working", "blocked", "done", "failed", "stopped"]);
 
@@ -16,6 +16,7 @@ export function parseClaudeSessions(raw: unknown): AgentSession[] {
 			name: typeof r.name === "string" && r.name ? r.name : r.id,
 			startedAt: typeof r.startedAt === "number" ? r.startedAt : 0,
 			state,
+			...cwdOf(r),
 		});
 	}
 	return sessions;

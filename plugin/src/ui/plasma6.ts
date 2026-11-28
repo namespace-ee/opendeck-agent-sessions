@@ -6,9 +6,9 @@
 // belong to some other Konsole window. A handle therefore also carries the process's start time (field 22 of
 // /proc/<pid>/stat: set at fork, unchanged by exec), and every operation checks both before acting.
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync, statSync, writeFileSync, unlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { run } from "../sys/proc.ts";
 import type { UiAdapter, WindowRef } from "./ui.ts";
 
@@ -63,6 +63,21 @@ export function livePid(ref: WindowRef | undefined): number | undefined {
 	return r && isKonsole(r.pid) && startTimeOf(r.pid) === r.start ? r.pid : undefined;
 }
 
+const isDir = (d: string | undefined): d is string => {
+	if (!d || !isAbsolute(d)) return false;
+	try {
+		return statSync(d).isDirectory();
+	} catch {
+		return false;
+	}
+};
+
+/** Where an attach window starts: the session's directory if it exists here, else home, else "/". Never the
+ *  plugin's own directory (OpenDeck's cwd for us): Claude doesn't trust it. Always an existing directory. */
+export function workDir(cwd: string | undefined, home = homedir()): string {
+	return isDir(cwd) ? cwd : isDir(home) ? home : "/";
+}
+
 export class Plasma6Ui implements UiAdapter {
 	readonly id = "plasma6";
 	private readonly cfg: Plasma6Config;
@@ -72,8 +87,9 @@ export class Plasma6Ui implements UiAdapter {
 		this.cfg = cfg;
 	}
 
-	async open(title: string, argv: string[]): Promise<WindowRef | undefined> {
-		const p = spawn(this.cfg.konsole, ["--separate", "-p", `tabtitle=${title}`, "-e", ...argv], { detached: true, stdio: "ignore" });
+	async open(title: string, argv: string[], cwd?: string): Promise<WindowRef | undefined> {
+		const dir = workDir(cwd);
+		const p = spawn(this.cfg.konsole, ["--separate", "--workdir", dir, "-p", `tabtitle=${title}`, "-e", ...argv], { cwd: dir, detached: true, stdio: "ignore" });
 		p.on("error", () => {});
 		p.unref();
 		if (!p.pid) return undefined;

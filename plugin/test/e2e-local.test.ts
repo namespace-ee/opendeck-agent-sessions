@@ -3,7 +3,7 @@
 // Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +20,10 @@ const log = join(tmp, "fake.log");
 const fifo = join(tmp, "claude-watch.fifo");
 const noSbx = join(tmp, "sbx");
 const sbxLog = join(tmp, "sbx.log"); // one line per sbx call
+const proj = join(tmp, "proj"); // the session's directory: attach windows start there
+mkdirSync(proj);
 const logLines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
-const row = (id: string, state: string) => ({ id, sessionId: `${id}-uuid`, name: `task ${id}`, startedAt: 1000, state, kind: "background", status: "idle", cwd: "/x" });
+const row = (id: string, state: string) => ({ id, sessionId: `${id}-uuid`, name: `task ${id}`, startedAt: 1000, state, kind: "background", status: "idle", cwd: proj });
 function setAgents(rows: object[]): void {
 	writeFileSync(agentsFile, JSON.stringify(rows));
 	if (existsSync(fifo)) {
@@ -75,8 +77,9 @@ test("short press attaches through this computer's PATH, without sbx", async () 
 	od.keyUp("k00");
 	await od.waitFor(() => logLines().some((l) => l.startsWith("konsole ")), 5000, "konsole launch");
 	const launch = logLines().find((l) => l.startsWith("konsole "))!;
-	assert.match(launch, /^konsole \d+ --separate -p tabtitle=local • task aaaa1111 • blocked -e env PATH=\S*\.local\/bin\S* claude attach aaaa1111$/);
+	assert.match(launch, /^konsole \d+ --separate --workdir \S+ -p tabtitle=local • task aaaa1111 • blocked -e env PATH=\S*\.local\/bin\S* claude attach aaaa1111$/);
 	assert.ok(!launch.includes("sbx"));
+	assert.ok(launch.includes(` --workdir ${proj} `), "starts in the session's directory");
 });
 
 test("sbx turned off in the settings panel: not called any more, local keys stay; turned on: listed again", async () => {

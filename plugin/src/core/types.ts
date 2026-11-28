@@ -16,7 +16,13 @@ export interface AgentSession {
 	/** Epoch ms. */
 	startedAt: number;
 	state: SessionState;
+	/** Directory the session runs in. Sandbox workspaces are same-path bind mounts, so it names the same
+	 *  directory on this computer when it is inside one. */
+	cwd?: string;
 }
+
+/** `{ cwd }` if x has a non-empty string cwd, else `{}`: spread into a session or slot entry. */
+export const cwdOf = (x: { cwd?: unknown }): { cwd?: string } => (typeof x.cwd === "string" && x.cwd ? { cwd: x.cwd } : {});
 
 /** Where a session runs: a host adapter, one of its environments, and the agent adapter that reports it. */
 export interface Origin {

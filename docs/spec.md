@@ -128,8 +128,12 @@ One Konsole window per session, tracked by PID plus process start time, so a reu
 for it. A long press is the escape hatch when a window has drifted.
 
 - **Short press:** if the window lives, a one-shot KWin script sets `workspace.activeWindow` to the
-  window with that `pid`. Otherwise open `konsole --separate -p tabtitle=… -e sbx exec -it <sandbox>
+  window with that `pid`. Otherwise open `konsole --separate --workdir <dir> -p tabtitle=… -e sbx exec -it <sandbox>
   <attach>`: `claude attach <id>` or `codex resume <id> --remote unix://`. Offline keys only flash.
+- **Working directory:** the session's `cwd` (from `claude agents`, or the Codex thread). Konsole gets
+  `--workdir <cwd>` if that directory exists on this computer (sandbox workspaces are same-path bind
+  mounts), else `$HOME`; never the plugin's own directory (OpenDeck's cwd for plugins), which Claude
+  doesn't trust. In a sandbox the attach itself runs there too: `sbx exec -it -w <cwd> <sandbox> …`.
 - **Long press** (600 ms): close that window and open a fresh attach.
 - **Title** `<sandbox> • <name> • <state>` follows the session through the window's D-Bus name
   `org.kde.konsole-<pid>`; while blocked, its taskbar entry asks for attention without taking focus.

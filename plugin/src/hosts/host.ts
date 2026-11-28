@@ -22,6 +22,7 @@ export interface HostAdapter {
 	label(env: string): string;
 	/** A long-lived command in an environment (the watcher, a channel). */
 	spawn(env: string, argv: string[]): Proc;
-	/** argv that runs `argv` interactively in an environment, for a terminal window. */
-	interactiveArgv(env: string, argv: string[]): string[];
+	/** argv that runs `argv` interactively in an environment, for a terminal window; in `cwd` (the session's
+	 *  directory) if given and the host has its own working directory. */
+	interactiveArgv(env: string, argv: string[], cwd?: string): string[];
 }

@@ -36,7 +36,7 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 	const stopped: string[] = []; // "a" for a watcher, "a:codex" for a channel
 	const watchers: FakeWatcher[] = [];
 	const channels: FakeChannel[] = [];
-	const opened: Array<{ title: string; argv: string[] }> = [];
+	const opened: Array<{ title: string; argv: string[]; cwd?: string }> = [];
 	let persisted: Persisted = {};
 	const live = () => watchers.filter((w) => w.alive).length + channels.filter((c) => c.alive).length;
 	const mkHost = (hid: string): HostAdapter => ({
@@ -89,7 +89,7 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 			: { id, kind: "line", fragment: `# ${id} fragment`, sessions: (raw) => raw as AgentSession[], attachArgv: (sid) => [`${id}-attach`, sid] };
 	const ui: UiAdapter = {
 		id: "fui",
-		open: async (title, argv) => { opened.push({ title, argv }); return `w:${opened.length}`; },
+		open: async (title, argv, cwd) => { opened.push({ title, argv, ...(cwd ? { cwd } : {}) }); return `w:${opened.length}`; },
 		isOpen: () => false,
 		refresh: async () => {},
 		close: () => {},
@@ -403,6 +403,19 @@ test("a short press opens the UI on the host's interactive wrapper around the ag
 	await new Promise((res) => setImmediate(res));
 	assert.deepEqual(r.opened, [{ title: "[a] • s1 • working", argv: ["host-exec", "a", "claude-attach", "s1"] }]);
 	assert.deepEqual(r.persisted().windows, { "s1-uuid": "w:1" }, "window handle saved as the UI returned it");
+	r.c.stop();
+});
+
+test("the attach window starts in the session's directory, which is persisted with its slot", async () => {
+	const r = setup();
+	r.c.keyAppeared("k0", 0, 0);
+	await running(r);
+	r.say({ t: "snap", agent: "claude", sessions: [{ id: "s1", sessionId: "s1-uuid", name: "s1", startedAt: 1, state: "working", cwd: "/work/proj" }] });
+	r.c.keyDown("k0");
+	r.c.keyUp("k0");
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(r.opened.map((o) => o.cwd), ["/work/proj"]);
+	assert.equal(r.persisted().slots?.["s1-uuid"]?.cwd, "/work/proj");
 	r.c.stop();
 });
 

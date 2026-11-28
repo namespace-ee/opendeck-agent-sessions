@@ -24,6 +24,14 @@ test("passive watcher sequence: started → active → idle → unloaded after 6
 	assert.deepEqual(states(m, T0 + 62_000 + X), [], "dropped at X");
 });
 
+test("a thread's cwd reaches its session, and a later read without one keeps it", () => {
+	const m = new CodexModel(() => X);
+	m.upsert(thread("t1", { cwd: "/work/a" }), T0);
+	m.upsert(thread("t1"), T0);
+	m.seedRecent([thread("t2", { cwd: "/work/b", status: { type: "notLoaded" } })], T0);
+	assert.deepEqual(m.sessions(T0).map((s) => [s.id, s.cwd]), [["t1", "/work/a"], ["t2", "/work/b"]]);
+});
+
 test("approval: waitingOnApproval is blocked; declined → working → done", () => {
 	const m = new CodexModel(() => X);
 	m.upsert(thread("t2", { status: { type: "active", activeFlags: [] } }), T0);
