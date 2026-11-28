@@ -464,11 +464,15 @@ export class Controller {
 			return this.inflight;
 		}
 		this.inflight = (async () => {
-			do {
-				this.again = false;
-				await this.round();
-			} while (this.again);
-		})().finally(() => (this.inflight = undefined));
+			try {
+				do {
+					this.again = false;
+					await this.round();
+				} while (this.again);
+			} finally {
+				this.inflight = undefined; // same step as the last check: no tick() is lost
+			}
+		})();
 		return this.inflight;
 	}
 
