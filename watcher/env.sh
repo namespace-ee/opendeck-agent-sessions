@@ -1,7 +1,7 @@
 #!/bin/bash
 # Environment watcher: one per environment, run through its host as
 #   env DECK_AGENTS="claude codex" bash /path/to/env.sh
-# from a directory that also holds every agent's fragment (and claude-notify.cjs): the plugin's own scripts/
+# from a directory that also holds every agent's fragment (and claude-notify.cjs): the plugin's own watcher/
 # on this computer, ~/.local/share/opendeck-agent-sessions/watcher/ in a sandbox (copied in by the sbx host).
 # Each agent's fragment (<agent>.sh next to this file, sourced at start) defines <agent>_probe, which sets PROBE to absent|down|up
 # without forking, and optionally <agent>_start / _stop (on entering / leaving up), <agent>_reset (on a

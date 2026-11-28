@@ -10,9 +10,9 @@ test("localPath: the user's PATH first, then the usual install dirs and Node's o
 });
 
 test("one environment, always running, never idle-stopped; commands and attach windows run under that PATH", async () => {
-	const h = new LocalHost("/plugin/scripts", "/p");
+	const h = new LocalHost("/plugin/watcher", "/p");
 	assert.deepEqual(await h.list(), [{ name: "local", status: "running", lastUsedAt: 0 }]);
-	assert.equal(await h.watcherDir(), "/plugin/scripts", "the watcher runs from the plugin's own scripts, in place");
+	assert.equal(await h.watcherDir(), "/plugin/watcher", "the watcher runs from the plugin's own watcher/, in place");
 	assert.equal(h.policy.idleStop, false);
 	assert.equal((h as HostAdapter).clients, undefined, "nothing to count: the deck never asks");
 	assert.equal(h.label(), "local");

@@ -20,8 +20,8 @@ await build({
 	logLevel: "warning",
 });
 writeFileSync(join(out, "manifest.json"), readFileSync(join(here, "manifest.json"), "utf8").replaceAll("__PLUGIN_ID__", PLUGIN_ID));
-mkdirSync(join(out, "scripts"));
-for (const f of ["env.sh", "claude.sh", "codex.sh", "claude-notify.cjs"]) cpSync(join(here, "../watcher", f), join(out, "scripts", f));
+mkdirSync(join(out, "watcher"));
+for (const f of ["env.sh", "claude.sh", "codex.sh", "claude-notify.cjs"]) cpSync(join(here, "../watcher", f), join(out, "watcher", f));
 cpSync(join(here, "icons"), join(out, "icons"), { recursive: true });
 cpSync(join(here, "pi"), join(out, "pi"), { recursive: true });
 console.log(out);

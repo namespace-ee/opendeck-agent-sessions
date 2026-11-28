@@ -26,17 +26,17 @@ export class LocalHost implements HostAdapter {
 	readonly name = "This computer";
 	readonly policy: HostPolicy = { idleStop: false };
 	private readonly prefix: string[];
-	private readonly scripts: string;
+	private readonly watcher: string;
 
-	/** @param scripts the plugin's own scripts/ directory: the watcher runs from it in place
+	/** @param watcher the plugin's own watcher/ directory: the watcher runs from it in place
 	 *  @param path PATH for every command (default: localPath()) */
-	constructor(scripts: string, path = localPath()) {
-		this.scripts = scripts;
+	constructor(watcher: string, path = localPath()) {
+		this.watcher = watcher;
 		this.prefix = ["env", `PATH=${path}`];
 	}
 
 	async watcherDir(): Promise<string> {
-		return this.scripts;
+		return this.watcher;
 	}
 
 	async list(): Promise<EnvInfo[]> {

@@ -61,7 +61,7 @@ laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
 - **Discovery:** `sbx ls --format json` every 30 s, only to find running sandboxes; it never starts one.
 - **Environment watcher** (`watcher/env.sh`, which sources every agent's fragment `watcher/<agent>.sh` next
   to it; Claude's file notifier is `watcher/claude-notify.cjs`): run by path as `bash <dir>/env.sh`, one
-  long-lived `sbx exec -i` per watched sandbox. On this computer `<dir>` is the plugin's own `scripts/`; in a
+  long-lived `sbx exec -i` per watched sandbox. On this computer `<dir>` is the plugin's own `watcher/`; in a
   sandbox it is `~/.local/share/opendeck-agent-sessions/watcher/`, which the sbx host refreshes before each
   watcher start (`sbx exec <sandbox> printenv HOME`, then a tar stream made on this computer into
   `sbx exec -i <sandbox> tar -x`; tar replaces files, so a running watcher keeps its own). It reports each agent as
