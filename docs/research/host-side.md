@@ -181,7 +181,7 @@ Context: gnome-keyring-daemon aborts on this machine every 5–12 h (6 core dump
 - **LIKELY** the same applies to a daemon crash or `sbx daemon stop`.
 - sbx's own TUI follows the same stream: its binary logs `[Sandbox] event seq gap; reconnecting to re-snapshot` and `[Dashboard] event stream closed; relying on poll`.
 
-**8.3 Not tested**
-- **UNKNOWN** suspend/resume. Client and daemon sleep together on one unix socket, so **LIKELY** the stream survives; a daemon restart after resume ends it, which is handled like any other end.
+**8.3 Suspend, and what is not tested**
+- **CONFIRMED** (2026-11-28, the deck in use): suspend/resume works; the deck kept following sandboxes afterwards.
 - **UNKNOWN** a daemon that is wedged but alive [§1, S12]: the stream has no heartbeat, so it would just go quiet. The watchers' own heartbeats (each an `sbx exec`) would still show such a sandbox offline.
 - **UNKNOWN** keyring reads per stream and per `sbx ls`.
