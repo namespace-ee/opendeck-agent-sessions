@@ -72,7 +72,7 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 				stop: () => { stopped.push(env); if (!opts.slowStop) w.exit(143); },
 			};
 		},
-		interactiveArgv: (env, argv) => ["host-exec", env, ...argv],
+		interactiveArgv: (env, argv, cwd) => ["host-exec", env, ...(cwd ? [`cwd=${cwd}`] : []), ...argv],
 	});
 	const agent = (id: string): AgentAdapter =>
 		id === "codex"
@@ -403,6 +403,19 @@ test("a short press opens the UI on the host's interactive wrapper around the ag
 	await new Promise((res) => setImmediate(res));
 	assert.deepEqual(r.opened, [{ title: "[a] • s1 • working", argv: ["host-exec", "a", "claude-attach", "s1"] }]);
 	assert.deepEqual(r.persisted().windows, { "s1-uuid": "w:1" }, "window handle saved as the UI returned it");
+	r.c.stop();
+});
+
+test("the attach runs in the session's directory, kept with its slot", async () => {
+	const r = setup();
+	r.c.keyAppeared("k0", 0, 0);
+	await running(r);
+	r.say({ t: "snap", agent: "claude", sessions: [{ id: "s1", sessionId: "s1-uuid", name: "s1", startedAt: 1, state: "working", cwd: "/w" }] });
+	r.c.keyDown("k0");
+	r.c.keyUp("k0");
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(r.opened.map((o) => o.argv), [["host-exec", "a", "cwd=/w", "claude-attach", "s1"]]);
+	assert.equal(r.persisted().slots?.["s1-uuid"]?.cwd, "/w");
 	r.c.stop();
 });
 

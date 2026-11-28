@@ -16,6 +16,7 @@ export function parseClaudeSessions(raw: unknown): AgentSession[] {
 			name: typeof r.name === "string" && r.name ? r.name : r.id,
 			startedAt: typeof r.startedAt === "number" ? r.startedAt : 0,
 			state,
+			...(typeof r.cwd === "string" && r.cwd ? { cwd: r.cwd } : {}),
 		});
 	}
 	return sessions;

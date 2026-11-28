@@ -16,6 +16,8 @@ export interface AgentSession {
 	/** Epoch ms. */
 	startedAt: number;
 	state: SessionState;
+	/** Directory the session runs in, in its environment; the attach runs there too. */
+	cwd?: string;
 }
 
 /** Where a session runs: a host adapter, one of its environments, and the agent adapter that reports it. */

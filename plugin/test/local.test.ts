@@ -1,7 +1,9 @@
 // Local host: one environment, always running; commands get the per-user install directories on PATH.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
 import { LocalHost, localPath } from "../src/hosts/local.ts";
+import { SbxHost } from "../src/hosts/sbx.ts";
 import type { HostAdapter } from "../src/hosts/host.ts";
 
 test("localPath: the user's PATH first, then the usual install dirs and Node's own, each once", () => {
@@ -16,4 +18,12 @@ test("one environment, always running, never idle-stopped; commands and attach w
 	assert.equal((h as HostAdapter).clients, undefined, "nothing to count: the deck never asks");
 	assert.equal(h.label(), "local");
 	assert.deepEqual(h.interactiveArgv("local", ["claude", "attach", "x"]), ["env", "PATH=/p", "claude", "attach", "x"]);
+});
+
+test("attach runs in the session's directory, locally and in a sandbox; one that is gone is left out", () => {
+	const dir = tmpdir();
+	assert.deepEqual(new LocalHost("/p").interactiveArgv("local", ["claude", "attach", "x"], dir), ["env", "-C", dir, "PATH=/p", "claude", "attach", "x"]);
+	assert.deepEqual(new LocalHost("/p").interactiveArgv("local", ["claude", "attach", "x"], "/no/such/dir"), ["env", "PATH=/p", "claude", "attach", "x"]);
+	assert.deepEqual(new SbxHost("sbx").interactiveArgv("sb", ["claude", "attach", "x"], dir), ["sbx", "exec", "-it", "-w", dir, "sb", "claude", "attach", "x"]);
+	assert.deepEqual(new SbxHost("sbx").interactiveArgv("sb", ["claude", "attach", "x"], "/no/such/dir"), ["sbx", "exec", "-it", "sb", "claude", "attach", "x"]);
 });

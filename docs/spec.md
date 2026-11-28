@@ -41,7 +41,7 @@ an **agent** reports sessions in one environment (Claude, Codex), a **UI** shows
 laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
                            ├─ environment watcher: sbx exec -i <sandbox> bash -c …    ──▶ sandbox
                            ├─ channel per stream agent while up: sbx exec -i <sandbox> codex app-server proxy
-                           ├─ konsole --separate -e sbx exec -it <sandbox> <attach>
+                           ├─ konsole --separate --workdir ~ -e sbx exec -it -w <cwd> <sandbox> <attach>
                            └─ local host: the same watcher and channels as plain child processes, attach without sbx
 ```
 
@@ -128,8 +128,8 @@ One Konsole window per session, tracked by PID plus process start time, so a reu
 for it. A long press is the escape hatch when a window has drifted.
 
 - **Short press:** if the window lives, a one-shot KWin script sets `workspace.activeWindow` to the
-  window with that `pid`. Otherwise open `konsole --separate -p tabtitle=… -e sbx exec -it <sandbox>
-  <attach>`: `claude attach <id>` or `codex resume <id> --remote unix://`. Offline keys only flash.
+  window with that `pid`. Otherwise open `konsole --separate --workdir ~ -p tabtitle=… -e sbx exec -it [-w <cwd>]
+  <sandbox> <attach>`: `claude attach <id>` (in the session's `cwd`, if it exists here; locally `env -C <cwd>`) or `codex resume <id> --remote unix://`. Offline keys only flash.
 - **Long press** (600 ms): close that window and open a fresh attach.
 - **Title** `<sandbox> • <name> • <state>` follows the session through the window's D-Bus name
   `org.kde.konsole-<pid>`; while blocked, its taskbar entry asks for attention without taking focus.

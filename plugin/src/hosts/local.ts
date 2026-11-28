@@ -5,6 +5,7 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { EnvInfo } from "../core/lifetime.ts";
+import { isDir } from "../sys/fs.ts";
 import { spawnProc, type Proc } from "../sys/proc.ts";
 import type { HostAdapter, HostPolicy } from "./host.ts";
 
@@ -25,11 +26,11 @@ export class LocalHost implements HostAdapter {
 	readonly id = "local";
 	readonly name = "This computer";
 	readonly policy: HostPolicy = { idleStop: false };
-	private readonly prefix: string[];
+	private readonly path: string;
 
 	/** @param path PATH for every command (default: localPath()) */
 	constructor(path = localPath()) {
-		this.prefix = ["env", `PATH=${path}`];
+		this.path = path;
 	}
 
 	async list(): Promise<EnvInfo[]> {
@@ -41,10 +42,11 @@ export class LocalHost implements HostAdapter {
 	}
 
 	spawn(_env: string, argv: string[]): Proc {
-		return spawnProc([...this.prefix, ...argv]);
+		return spawnProc(["env", `PATH=${this.path}`, ...argv]);
 	}
 
-	interactiveArgv(_env: string, argv: string[]): string[] {
-		return [...this.prefix, ...argv];
+	/** In the session's directory, unless it is gone (`env -C` would fail and the window close at once). */
+	interactiveArgv(_env: string, argv: string[], cwd?: string): string[] {
+		return ["env", ...(isDir(cwd) ? ["-C", cwd] : []), `PATH=${this.path}`, ...argv];
 	}
 }

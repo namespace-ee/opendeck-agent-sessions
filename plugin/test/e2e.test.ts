@@ -81,7 +81,8 @@ test("short press opens one attach window for that session", async () => {
 	od.keyUp("k01");
 	await od.waitFor(() => logLines().some((l) => l.startsWith("konsole ")), 5000, "konsole launch");
 	const launch = logLines().find((l) => l.startsWith("konsole "))!;
-	assert.match(launch, /^konsole \d+ --separate -p tabtitle=local • task bbbb2222 • blocked -e \S+\/sbx exec -it local claude attach bbbb2222$/);
+	assert.match(launch, /^konsole \d+ --separate --workdir \S+ -p tabtitle=local • task bbbb2222 • blocked -e \S+\/sbx exec -it local claude attach bbbb2222$/);
+	assert.ok(launch.includes(` --workdir ${home} `), "Konsole starts in HOME, not the plugin's directory");
 });
 
 test("second short press focuses that window through a one-shot KWin script", async () => {

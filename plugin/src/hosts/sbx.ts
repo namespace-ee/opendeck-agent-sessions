@@ -2,6 +2,7 @@
 // the watcher and channels are long-lived `sbx exec -i <sandbox> …` whose liveness the controller tracks by heartbeat.
 import { parseSbxInspect, parseSbxLs } from "../core/sbx.ts";
 import type { Clients, EnvInfo } from "../core/lifetime.ts";
+import { isDir } from "../sys/fs.ts";
 import { run, spawnProc, type Proc } from "../sys/proc.ts";
 import type { HostAdapter, HostPolicy } from "./host.ts";
 
@@ -38,7 +39,9 @@ export class SbxHost implements HostAdapter {
 		return spawnProc([this.sbx, "exec", "-i", env, ...argv]);
 	}
 
-	interactiveArgv(env: string, argv: string[]): string[] {
-		return [this.sbx, "exec", "-it", env, ...argv];
+	/** In the session's directory if it exists here: workspaces are same-path bind mounts, and `-w` with a
+	 *  directory that is gone would fail and the window close at once. */
+	interactiveArgv(env: string, argv: string[], cwd?: string): string[] {
+		return [this.sbx, "exec", "-it", ...(isDir(cwd) ? ["-w", cwd] : []), env, ...argv];
 	}
 }

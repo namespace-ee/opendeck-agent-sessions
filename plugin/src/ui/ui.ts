@@ -6,7 +6,7 @@ export type WindowRef = string;
 
 export interface UiAdapter {
 	readonly id: string;
-	/** Opens a terminal window titled `title` that runs `argv`. */
+	/** Opens a terminal window titled `title` that runs `argv`, in the user's home directory. */
 	open(title: string, argv: string[]): Promise<WindowRef | undefined>;
 	/** Synchronous, so key handling stays synchronous; backed by whatever refresh() last saw. */
 	isOpen(ref: WindowRef | undefined): boolean;
