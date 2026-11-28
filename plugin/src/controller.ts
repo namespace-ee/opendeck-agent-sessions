@@ -70,7 +70,6 @@ export interface Persisted {
 export interface Deps {
 	now(): number;
 	setImage(context: string, image: string): void;
-	showAlert(context: string): void;
 	persist(p: Persisted): void;
 	log(msg: string): void;
 	hosts: HostAdapter[];
@@ -373,43 +372,39 @@ export class Controller {
 	private async shortPress(context: string): Promise<void> {
 		const hit = this.sessionAt(context);
 		if (!hit) return;
-		const [sid, e] = hit;
-		if (e.state === "offline") return this.d.showAlert(context);
+		const [sid] = hit;
 		if (this.opening.has(sid)) return;
 		const ref = this.windows[sid];
 		if (this.d.ui.isOpen(ref)) {
 			try {
-				await this.d.ui.focus(ref);
+				return await this.d.ui.focus(ref);
 			} catch (err) {
-				this.d.log(`focus failed: ${String(err)}`);
-				this.d.showAlert(context);
+				this.d.log(`focus failed, opening a new window: ${String(err)}`);
 			}
-			return;
 		}
-		await this.open(sid, context);
+		await this.open(sid);
 	}
 
 	private async longPress(context: string): Promise<void> {
 		const hit = this.sessionAt(context);
 		if (!hit) return;
-		const [sid, e] = hit;
-		if (e.state === "offline") return this.d.showAlert(context);
+		const [sid] = hit;
 		if (this.opening.has(sid)) return;
 		const ref = this.windows[sid];
 		if (this.d.ui.isOpen(ref)) this.d.ui.close(ref);
 		this.windowShown.delete(sid);
-		await this.open(sid, context);
+		await this.open(sid);
 	}
 
-	/** Attach window = UI terminal running the host's interactive wrapper around the agent's attach command. */
-	private async open(sid: string, context: string): Promise<void> {
+	/** Attach window = UI terminal running the host's interactive wrapper around the agent's attach command (which starts
+	 *  a stopped sandbox, so an offline session can be brought back). */
+	private async open(sid: string): Promise<void> {
 		const e = this.slots[sid];
 		if (!e) return;
 		const host = this.hostById.get(e.host);
 		const agent = this.agentById.get(e.agent);
 		if (!host || !agent) {
-			this.d.log(`${originKey(e)}: no adapter for this session`);
-			return this.d.showAlert(context);
+			return this.d.log(`${originKey(e)}: no adapter for this session`);
 		}
 		const title = this.d.ui.windowTitle(host.label(e.env), e.name, e.state);
 		this.opening.add(sid);
@@ -419,11 +414,13 @@ export class Controller {
 				this.windows[sid] = ref;
 				// Title is set at launch; a window opened on a blocked session needs no attention: you just opened it.
 				this.windowShown.set(sid, { title, attention: e.state === "blocked" });
-			} else delete this.windows[sid];
+			} else {
+				delete this.windows[sid];
+				this.d.log(`${originKey(e)}: no attach window opened`);
+			}
 		} catch (err) {
 			this.d.log(`open failed: ${String(err)}`);
 			delete this.windows[sid];
-			this.d.showAlert(context);
 		} finally {
 			this.opening.delete(sid);
 		}

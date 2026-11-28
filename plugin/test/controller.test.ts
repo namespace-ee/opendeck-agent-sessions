@@ -95,7 +95,6 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 	const deps: Deps = {
 		now: () => now,
 		setImage: () => {},
-		showAlert: () => {},
 		persist: (p) => { persisted = p; },
 		log: (m) => process.env.DECK_TEST_LOG && console.log("LOG", m),
 		hosts: (opts.hosts ?? ["fh"]).map(mkHost),
@@ -327,6 +326,20 @@ test("a short press opens the UI on the host's interactive wrapper around the ag
 	await new Promise((res) => setImmediate(res));
 	assert.deepEqual(r.opened, [{ title: "[a] • s1 • working", argv: ["host-exec", "a", "claude-attach", "s1"] }]);
 	assert.deepEqual(r.persisted().windows, { "s1-uuid": "w:1" }, "window handle saved as the UI returned it");
+	r.c.stop();
+});
+
+test("a press on an offline key attaches all the same: the host's wrapper starts a stopped sandbox", async () => {
+	const r = setup();
+	await running(r);
+	r.snap("working");
+	r.setStatus("stopped");
+	r.watchers[0].exit(137); // the sandbox stopped: its key goes offline
+	assert.equal(r.persisted().slots?.["s1-uuid"]?.state, "offline");
+	r.c.keyDown("k0");
+	r.c.keyUp("k0");
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(r.opened.map((o) => o.argv), [["host-exec", "a", "claude-attach", "s1"]]);
 	r.c.stop();
 });
 

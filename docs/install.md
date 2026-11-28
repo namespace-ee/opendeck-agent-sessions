@@ -75,7 +75,8 @@ The plugin log says when: `no key visible: stopping everything`, `a key is visib
 
 ## Keys and windows
 
-- Short press: focus the session's Konsole window, or open one attached to it.
+- Short press: focus the session's Konsole window, or open one attached to it. On an offline key too:
+  that starts its sandbox if it was stopped, and brings the session back.
 - Long press (hold ≥ 600 ms by default): close that window and open a fresh attach.
 - Swap two keys: press two Agent session keys together (the second within the long-press time) and
   hold both for the long-press time. Their sessions swap places; onto an empty key, the session moves

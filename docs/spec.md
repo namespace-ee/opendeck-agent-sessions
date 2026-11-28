@@ -136,7 +136,9 @@ for it. A long press is the escape hatch when a window has drifted.
 
 - **Short press:** if the window lives, a one-shot KWin script sets `workspace.activeWindow` to the
   window with that `pid`. Otherwise open `konsole --separate -p tabtitle=… -e sbx exec -it <sandbox>
-  <attach>`: `claude attach <id>` or `codex resume <id> --remote unix://`. Offline keys only flash.
+  <attach>`: `claude attach <id>` or `codex resume <id> --remote unix://`. Offline keys too: `sbx exec` starts a
+  stopped sandbox, `claude attach` reopens the session (verified), `codex` starts its daemon (research/codex.md L1).
+  A press never alerts; a failed attach just closes its window.
 - **Long press** (600 ms): close that window and open a fresh attach.
 - **Title** `<sandbox> • <name> • <state>` follows the session through the window's D-Bus name
   `org.kde.konsole-<pid>`; while blocked, its taskbar entry asks for attention without taking focus.
