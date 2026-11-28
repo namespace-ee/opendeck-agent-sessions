@@ -29,8 +29,3 @@ export function parseWatcherLine(line: string): WatcherLine | null {
 	}
 	return null;
 }
-
-/** The environment watcher's script: every agent's fragment, then the loop. */
-export function watcherScript(fragments: string[], loop: string): string {
-	return [...fragments, loop].join("\n");
-}

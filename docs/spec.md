@@ -24,7 +24,9 @@ the session's state and, when pressed, focuses its window or opens one attached 
 7. Long press: replace that window with a fresh attach.
 8. Push-based: changes arrive on long-lived execs, low CPU while idle.
 9. Never wake a stopped sandbox; hold one up only while a session needs it.
-10. Install nothing in a sandbox or on this computer. Read state only through `sbx`, `claude agents --json --all`, the Codex
+10. Install nothing in a sandbox or on this computer, except the watcher's own scripts in a sandbox
+    (`~/.local/share/opendeck-agent-sessions/watcher/`). Never put a script in a command's argv or on its stdin:
+    scripts are files, run by path. Read state only through `sbx`, `claude agents --json --all`, the Codex
     app-server, and KWin/Konsole D-Bus.
 
 Out of scope: approve/deny keys, SSH, dispatching sessions from the deck, cleaning up finished sessions
@@ -39,7 +41,7 @@ an **agent** reports sessions in one environment (Claude, Codex), a **UI** shows
 
 ```
 laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
-                           ├─ environment watcher: sbx exec -i <sandbox> bash -c …    ──▶ sandbox
+                           ├─ environment watcher: sbx exec -i <sandbox> bash ~/…/env.sh ──▶ sandbox
                            ├─ channel per stream agent while up: sbx exec -i <sandbox> codex app-server proxy
                            ├─ konsole --separate -e sbx exec -it <sandbox> <attach>
                            └─ local host: the same watcher and channels as plain child processes, attach without sbx
@@ -57,8 +59,12 @@ laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
   keys are dropped before the first draw. Turned on, it is listed at once; like a plugin start, that keeps
   each running sandbox watched for up to X, and a session already done when first seen again gets no key.
 - **Discovery:** `sbx ls --format json` every 30 s, only to find running sandboxes; it never starts one.
-- **Environment watcher** (`watcher/env.sh`, with every agent's fragment `watcher/<agent>.sh` before it,
-  sent as `bash -c`): one long-lived `sbx exec -i` per watched sandbox. It reports each agent as
+- **Environment watcher** (`watcher/env.sh`, which sources every agent's fragment `watcher/<agent>.sh` next
+  to it; Claude's file notifier is `watcher/claude-notify.cjs`): run by path as `bash <dir>/env.sh`, one
+  long-lived `sbx exec -i` per watched sandbox. On this computer `<dir>` is the plugin's own `scripts/`; in a
+  sandbox it is `~/.local/share/opendeck-agent-sessions/watcher/`, which the sbx host refreshes before each
+  watcher start (`sbx exec <sandbox> printenv HOME`, then a tar stream made on this computer into
+  `sbx exec -i <sandbox> tar -x`; tar replaces files, so a running watcher keeps its own). It reports each agent as
   `absent`, `down` or `up` (on a change, and after a `probe <agent>` command from the plugin on its
   stdin), the sessions of line agents, and a heartbeat at least every 180 s; one silent for 2 × that + 30 s
   is replaced, after a 5 s backoff. It ends when its stdin (the plugin's pipe) closes, so a killed plugin

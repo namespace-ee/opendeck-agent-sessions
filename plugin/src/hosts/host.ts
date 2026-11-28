@@ -20,6 +20,10 @@ export interface HostAdapter {
 	clients?(env: string): Promise<Clients>;
 	/** Top line on a key and first part of a window title. */
 	label(env: string): string;
+	/** Absolute directory in an environment that holds the environment watcher's scripts (env.sh, every
+	 *  agent's fragment, claude-notify.cjs), copying them there first if the environment needs that. Called
+	 *  before each watcher start, only for an environment `list` just reported running. Throws on failure. */
+	watcherDir(env: string): Promise<string>;
 	/** A long-lived command in an environment (the watcher, a channel). */
 	spawn(env: string, argv: string[]): Proc;
 	/** argv that runs `argv` interactively in an environment, for a terminal window. */

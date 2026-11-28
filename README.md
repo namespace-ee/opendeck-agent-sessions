@@ -22,7 +22,7 @@ sessions run, an **agent** runs them. The controller knows them only through the
 | `plugin/src/agents/` | Agent adapters: `claude.ts` (line agent: sessions through the watcher, `claude attach`), `codex.ts` (stream agent: `codex app-server proxy` channel, `codex resume`) |
 | `plugin/src/sys/` | Process helpers shared by UI and host adapters |
 | `plugin/src/opendeck.ts`, `render.ts` | OpenAction protocol client, key images |
-| `watcher/` | The environment watcher, run in the environment through its host: `env.sh` (the loop: agent states, heartbeat, commands), and one fragment per agent: `claude.sh` (sessions on file changes), `codex.sh` (is the daemon up) |
+| `watcher/` | The environment watcher, run by path in the environment through its host (from the plugin's `scripts/` here; copied to `~/.local/share/opendeck-agent-sessions/watcher/` in a sandbox): `env.sh` (the loop: agent states, heartbeat, commands), and one fragment per agent, sourced by `env.sh`: `claude.sh` (sessions on file changes, through its notifier `claude-notify.cjs`), `codex.sh` (is the daemon up) |
 | `tools/` | For users: `install-plugin.sh`, `virtual-deck.sh` |
 | `dev/` | For development: headless OpenDeck session, fakes for `sbx`/`claude`/`codex` (+ `codex-daemon`)/`konsole`/`qdbus6` |
 | `docs/` | Spec (`spec.md`), install guide, virtual deck, findings, research (`research/codex.md`: how the Codex daemon behaves) |

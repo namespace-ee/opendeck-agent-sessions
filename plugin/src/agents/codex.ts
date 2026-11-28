@@ -11,8 +11,6 @@ import type { Proc } from "../sys/proc.ts";
 import type { Channel, ChannelOptions, ChannelSink, StreamAgent } from "./agent.ts";
 
 export interface CodexOptions {
-	/** watcher/codex.sh */
-	fragment: string;
 	/** clientInfo.version sent at initialize. */
 	clientVersion: string;
 	/** Re-list loaded threads and send a heartbeat this often (default 180 s). */
@@ -24,13 +22,11 @@ export interface CodexOptions {
 export class CodexAgent implements StreamAgent {
 	readonly id = "codex";
 	readonly kind = "stream";
-	readonly fragment: string;
 	readonly heartbeatMs: number;
 	private readonly opts: CodexOptions;
 
 	constructor(opts: CodexOptions) {
 		this.opts = opts;
-		this.fragment = opts.fragment;
 		this.heartbeatMs = opts.refreshMs ?? 180_000;
 	}
 

@@ -18,7 +18,7 @@ interface FakeChannel { agent: string; env: string; sink: ChannelSink; alive: bo
 const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
 
 /** Agents: "claude" is a line agent, "codex" a stream agent (as the real ones). */
-function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean; heartbeatMs?: number; watcherRefreshMs?: number; noClients?: boolean; slowStop?: boolean; hosts?: string[] } = {}) {
+function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean; heartbeatMs?: number; watcherRefreshMs?: number; noClients?: boolean; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean } = {}) {
 	const ids = opts.agents ?? ["claude"];
 	let now = 1_000_000;
 	let lastUsed = now;
@@ -73,11 +73,15 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 			};
 		},
 		interactiveArgv: (env, argv) => ["host-exec", env, ...argv],
+		watcherDir: async (env) => {
+			if (opts.watcherDirFails) throw new Error("no tar");
+			return `/w/${hid}/${env}`;
+		},
 	});
 	const agent = (id: string): AgentAdapter =>
 		id === "codex"
 			? {
-				id, kind: "stream", fragment: `# ${id} fragment`, heartbeatMs: opts.heartbeatMs ?? 3 * MIN,
+				id, kind: "stream", heartbeatMs: opts.heartbeatMs ?? 3 * MIN,
 				open: (_h, env, _o, sink) => {
 					const ch: FakeChannel = { agent: id, env, sink, alive: true, silent: false, exit: (c) => { if (!ch.alive) return; ch.alive = false; sink.exit(c); } };
 					channels.push(ch);
@@ -86,7 +90,7 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 				},
 				attachArgv: (sid) => [`${id}-attach`, sid],
 			}
-			: { id, kind: "line", fragment: `# ${id} fragment`, sessions: (raw) => raw as AgentSession[], attachArgv: (sid) => [`${id}-attach`, sid] };
+			: { id, kind: "line", sessions: (raw) => raw as AgentSession[], attachArgv: (sid) => [`${id}-attach`, sid] };
 	const ui: UiAdapter = {
 		id: "fui",
 		open: async (title, argv) => { opened.push({ title, argv }); return `w:${opened.length}`; },
@@ -106,7 +110,6 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 		log: (m) => process.env.DECK_TEST_LOG && console.log("LOG", m),
 		hosts: (opts.hosts ?? ["fh"]).map(mkHost),
 		agents: ids.map(agent),
-		watcher: "# env loop",
 		watcherRefreshMs: opts.watcherRefreshMs,
 		ui,
 	};
@@ -162,12 +165,18 @@ test("one watcher for a running sandbox, none for a stopped one", async () => {
 	s.c.stop();
 });
 
-test("the watcher runs every agent's fragment, then the loop, told which agents and its refresh", async () => {
+test("the watcher runs env.sh by path from the host's watcher dir, told which agents and its refresh", async () => {
 	const r = setup("running", { agents: ["claude", "codex"], watcherRefreshMs: 120_000 });
 	await running(r);
-	const argv = r.watchers[0].argv;
-	assert.deepEqual(argv.slice(0, 5), ["env", "DECK_AGENTS=claude codex", "DECK_REFRESH=120", "bash", "-c"]);
-	assert.equal(argv[5], "# claude fragment\n# codex fragment\n# env loop");
+	assert.deepEqual(r.watchers[0].argv, ["env", "DECK_AGENTS=claude codex", "DECK_REFRESH=120", "bash", "/w/fh/a/env.sh"]);
+	r.c.stop();
+});
+
+test("no watcher dir (copy failed): no watcher, tried again after the backoff", async () => {
+	const r = setup("running", { watcherDirFails: true });
+	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	await r.c.tick();
+	assert.deepEqual(r.started, []);
 	r.c.stop();
 });
 

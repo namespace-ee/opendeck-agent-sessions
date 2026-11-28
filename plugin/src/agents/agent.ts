@@ -26,9 +26,9 @@ export interface Channel {
 }
 
 interface AgentBase {
+	/** Also names its part of the environment watcher, watcher/<id>.sh, which defines `<id>_probe` and the
+	 *  agent's other hooks (env.sh sources it for every id in DECK_AGENTS). */
 	readonly id: string;
-	/** watcher/<id>.sh: defines `<id>_probe` and the agent's other hooks into the environment watcher. */
-	readonly fragment: string;
 	/** Command that attaches a terminal to one session, run in the environment. */
 	attachArgv(id: string): string[];
 }

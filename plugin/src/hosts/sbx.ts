@@ -2,8 +2,11 @@
 // the watcher and channels are long-lived `sbx exec -i <sandbox> …` whose liveness the controller tracks by heartbeat.
 import { parseSbxInspect, parseSbxLs } from "../core/sbx.ts";
 import type { Clients, EnvInfo } from "../core/lifetime.ts";
-import { run, spawnProc, type Proc } from "../sys/proc.ts";
+import { run, runBytes, spawnProc, type Proc } from "../sys/proc.ts";
 import type { HostAdapter, HostPolicy } from "./host.ts";
+
+/** Where the watcher's scripts live in a sandbox, relative to its $HOME. */
+export const SANDBOX_WATCHER_DIR = ".local/share/opendeck-agent-sessions/watcher";
 
 export class SbxHost implements HostAdapter {
 	readonly id = "sbx";
@@ -11,10 +14,13 @@ export class SbxHost implements HostAdapter {
 	/** Sandboxes stop 30 s after their last exec ends; agents may set themselves up. */
 	readonly policy: HostPolicy = { idleStop: true };
 	private readonly sbx: string;
+	private readonly scripts: string;
 
-	/** @param sbx the sbx binary (DECK_SBX overrides, e.g. a fake for tests) */
-	constructor(sbx: string) {
+	/** @param sbx the sbx binary (DECK_SBX overrides, e.g. a fake for tests)
+	 *  @param scripts the plugin's own scripts/ directory, copied into each sandbox */
+	constructor(sbx: string, scripts: string) {
 		this.sbx = sbx;
+		this.scripts = scripts;
 	}
 
 	async list(): Promise<EnvInfo[]> {
@@ -31,6 +37,21 @@ export class SbxHost implements HostAdapter {
 
 	label(env: string): string {
 		return env;
+	}
+
+	/** Copies scripts/ to ~/.local/share/opendeck-agent-sessions/watcher/ in the sandbox, every time (it's a few
+	 *  KB): `printenv HOME`, then a tar stream made here into `tar -x` there. Plain commands, no shell code in
+	 *  argv. tar replaces each file (unlink, create), so a watcher still running keeps the files it has open. */
+	async watcherDir(env: string): Promise<string> {
+		const short = { timeoutSec: 10, killAfterSec: 2, foreground: true };
+		const h = await run([this.sbx, "exec", env, "printenv", "HOME"], short);
+		const home = h.stdout.trim();
+		if (h.code !== 0 || !home.startsWith("/")) throw new Error(`sbx exec ${env} printenv HOME failed (${h.code}): ${h.stderr.trim().slice(0, 200)}`);
+		const tar = await runBytes(["tar", "-cf", "-", "-C", this.scripts, `--transform=s,^\\.,${SANDBOX_WATCHER_DIR},`, "."], short);
+		if (tar.code !== 0) throw new Error(`tar of ${this.scripts} failed (${tar.code}): ${tar.stderr.trim().slice(0, 200)}`);
+		const x = await run([this.sbx, "exec", "-i", env, "tar", "-xf", "-", "--no-same-owner", "-C", home], { ...short, input: tar.stdout });
+		if (x.code !== 0) throw new Error(`copying the watcher into ${env} failed (${x.code}): ${x.stderr.trim().slice(0, 200)}`);
+		return `${home}/${SANDBOX_WATCHER_DIR}`;
 	}
 
 

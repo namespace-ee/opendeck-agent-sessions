@@ -25,7 +25,7 @@ daemon_kill() { kill -9 "$DP"; wait "$DP" 2>/dev/null; DP=""; }
 start() {
 	[ -n "$WP" ] && kill "$WP" 2>/dev/null
 	rm -f "$T/in"; mkfifo "$T/in"; : > "$OUT"; : > "$LOG"
-	env DECK_REFRESH="${1:-600}" bash -c "$(cat "$HERE/codex.sh" "$HERE/env.sh")" < "$T/in" > "$OUT" 2>&1 & WP=$!
+	env DECK_REFRESH="${1:-600}" bash "$HERE/env.sh" < "$T/in" > "$OUT" 2>&1 & WP=$!
 	exec 5> "$T/in"
 }
 alive() { kill -0 "$WP" 2>/dev/null; }

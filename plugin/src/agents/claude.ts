@@ -7,12 +7,6 @@ import type { LineAgent } from "./agent.ts";
 export class ClaudeAgent implements LineAgent {
 	readonly id = "claude";
 	readonly kind = "line";
-	readonly fragment: string;
-
-	/** @param fragment watcher/claude.sh */
-	constructor(fragment: string) {
-		this.fragment = fragment;
-	}
 
 	sessions(raw: unknown): AgentSession[] {
 		return parseClaudeSessions(raw);

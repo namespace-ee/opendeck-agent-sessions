@@ -7,7 +7,7 @@ import { originKey, isLive, type AgentSession, type KeyPos, type Session } from 
 import { renderKey, type KeyView } from "./render.ts";
 import type { HostAdapter } from "./hosts/host.ts";
 import type { AgentAdapter, Channel } from "./agents/agent.ts";
-import { parseWatcherLine, watcherScript, type AgentState } from "./core/watcher.ts";
+import { parseWatcherLine, type AgentState } from "./core/watcher.ts";
 import type { Proc } from "./sys/proc.ts";
 import { createInterface } from "node:readline";
 import type { UiAdapter, WindowRef } from "./ui/ui.ts";
@@ -79,8 +79,6 @@ export interface Deps {
 	log(msg: string): void;
 	hosts: HostAdapter[];
 	agents: AgentAdapter[];
-	/** watcher/env.sh: the environment watcher's loop (the agents' fragments go before it). */
-	watcher: string;
 	/** The environment watcher prints a line at least this often (default 180 s). */
 	watcherRefreshMs?: number;
 	ui: UiAdapter;
@@ -495,7 +493,7 @@ export class Controller {
 			env.note = d.note;
 		}
 		if (d.action === "watch") {
-			if (!env.watcher && (env.watcherExitedAt === null || now - env.watcherExitedAt >= RESTART_BACKOFF_MS)) this.startWatcher(env);
+			if (!env.watcher && (env.watcherExitedAt === null || now - env.watcherExitedAt >= RESTART_BACKOFF_MS)) await this.startWatcher(env);
 			for (const r of env.agents) this.openChannel(env, r);
 		} else if (d.action === "idle") {
 			this.stopEnv(env);
@@ -545,14 +543,21 @@ export class Controller {
 		}
 	}
 
-	/** The environment watcher: every agent's fragment, then watcher/env.sh, as one long-lived command. */
-	private startWatcher(env: Env): void {
+	/** The environment watcher: `bash <dir>/env.sh`, a long-lived command, from the directory its host keeps the
+	 *  scripts in (env.sh sources every agent's fragment next to it). Rounds never overlap, so nothing else
+	 *  starts one while this waits for the host. */
+	private async startWatcher(env: Env): Promise<void> {
 		if (!this.current(env)) return;
-		const script = watcherScript(
-			this.d.agents.map((a) => a.fragment),
-			this.d.watcher,
-		);
-		const argv = ["env", `DECK_AGENTS=${this.d.agents.map((a) => a.id).join(" ")}`, `DECK_REFRESH=${this.watcherRefreshMs / 1000}`, "bash", "-c", script];
+		let dir: string;
+		try {
+			dir = await env.host.watcherDir(env.info.name);
+		} catch (err) {
+			this.d.log(`${envKey(env)}: watcher not started: ${err instanceof Error ? err.message : String(err)}`);
+			env.watcherExitedAt = this.d.now(); // try again after the backoff
+			return;
+		}
+		if (!this.current(env) || env.watcher) return; // host turned off while it waited
+		const argv = ["env", `DECK_AGENTS=${this.d.agents.map((a) => a.id).join(" ")}`, `DECK_REFRESH=${this.watcherRefreshMs / 1000}`, "bash", `${dir}/env.sh`];
 		this.d.log(`${envKey(env)}: starting watcher`);
 		const w: Watcher = { proc: env.host.spawn(env.info.name, argv), stopping: false, lastLineAt: this.d.now() };
 		env.watcher = w;
