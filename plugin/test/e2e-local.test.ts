@@ -60,14 +60,14 @@ after(async () => {
 	}
 });
 
-test("without sbx, this computer's sessions get keys; the sbx failure is logged once", async () => {
+test("without sbx, this computer's sessions get keys; the sbx failure is logged once, not on every retry", async () => {
 	await od.waitFor(() => od.label("k00") === "working", 10_000, "local session");
 	assert.ok(od.stderr.includes("local/local: agents claude=up, codex=down"));
-	await new Promise((r) => setTimeout(r, 500));
-	await od.waitFor(() => od.stderr.includes("sbx ls failed"), 5000, "sbx failure logged");
+	await od.waitFor(() => od.stderr.includes("sbx: sbx events ended (1)"), 5000, "sbx failure logged");
 	setAgents([row("aaaa1111", "blocked")]);
 	await od.waitFor(() => od.label("k00") === "blocked", 3000, "nudged update");
-	assert.equal(od.stderr.split("sbx ls failed").length - 1, 1, "logged once, not every round");
+	await new Promise((r) => setTimeout(r, 6000)); // past a retry
+	assert.equal(od.stderr.split("sbx events ended").length - 1, 1, "logged once");
 });
 
 test("short press attaches through this computer's PATH, without sbx", async () => {
@@ -79,7 +79,7 @@ test("short press attaches through this computer's PATH, without sbx", async () 
 	assert.ok(!launch.includes("sbx"));
 });
 
-test("sbx turned off in the settings panel: not called any more, local keys stay; turned on: listed again", async () => {
+test("sbx turned off in the settings panel: not called any more, local keys stay; turned on: followed again", async () => {
 	const toPI = () => od.sent.filter((m) => m.event === "sendToPropertyInspector");
 	const n = toPI().length;
 	od.send({ event: "sendToPlugin", action: od.actionUUID, context: "k00", payload: { type: "set", settings: { hosts: { sbx: false } } } });
@@ -90,12 +90,11 @@ test("sbx turned off in the settings panel: not called any more, local keys stay
 	await od.waitFor(() => (od.globalSettings.settings as { hosts?: object } | undefined)?.hosts !== undefined, 3000, "persisted");
 	const calls = () => (existsSync(sbxLog) ? readFileSync(sbxLog, "utf8").trim().split("\n").length : 0);
 	const before = calls();
-	od.send({ event: "sendToPlugin", action: od.actionUUID, context: "k00", payload: { type: "set", settings: { lsIntervalSeconds: 10 } } });
-	await new Promise((r) => setTimeout(r, 11_000)); // a full list round
+	await new Promise((r) => setTimeout(r, 6000)); // past a retry
 	assert.equal(calls(), before, "no sbx call while off");
 	assert.equal(od.label("k00"), "blocked", "local key untouched");
 	od.send({ event: "sendToPlugin", action: od.actionUUID, context: "k00", payload: { type: "set", settings: { hosts: { sbx: true } } } });
-	await od.waitFor(() => calls() > before, 3000, "sbx listed again at once");
+	await od.waitFor(() => calls() > before, 3000, "sbx followed again at once");
 });
 
 test("killing the plugin (SIGKILL) also ends the local watcher", async () => {

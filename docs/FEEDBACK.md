@@ -30,17 +30,15 @@ The design holds: a watcher in each sandbox, hooks only as nudges, sticky slots,
 - Choose one:
   - (a) The watcher is also the keep-alive. Stop it once a sandbox has no working or blocked session for X, so the sandbox can idle out.
   - (b) Require `sbx run -d` and keep the watcher passive.
-- **Decided (2026-11-27):** (a), but only when the deck's feeds are all that holds the sandbox. `sbx inspect
-  <sandbox> --json` gives `sessions`, the daemon's own count of the execs holding it (checked against the
-  `sbx exec` processes on the laptop). The rules are in `plugin/src/core/lifetime.ts` and `docs/install.md`
-  ("Sandbox lifetime"). The first version stopped after X regardless and re-armed only when
-  `last_used_at` moved, which an open attach window never does: keys stayed black while you worked.
+- **Decided (2026-11-28):** neither. Watch every running sandbox while any of the deck's keys is visible;
+  with none (unplugged, another profile), stop every watcher so sandboxes sleep. Rules: `docs/install.md`
+  ("Sandbox lifetime"). Replaces an idle stop after X (with `sbx inspect` client counts and re-arming on
+  `last_used_at`), which needed polling and wasn't wanted for a development machine.
 
 4. Discovery
 - `sbx ls --format json` fields: `name`, `id`, `agent`, `status` (`running`/`stopped`), `last_used_at`, `workspaces[]`, `created_at`. There is no attached or detached field.
-- It costs about 0.44 s wall and 0.24 s CPU per call, about 2.4 % of a core at 10 s. Read it every 30 s instead.
-  - A watcher's exec ending already signals that its sandbox stopped.
-  - `sbx ls` is only needed to find new sandboxes.
+- It costs about 0.44 s wall and 0.24 s CPU per call, about 2.4 % of a core at 10 s.
+- **Decided (2026-11-28):** no polling: one `sbx events --json sandbox.lifecycle` (docs/research/host-side.md §8).
 - The CLI has no client-side timeout. Wrap every call as `timeout --foreground -k 2 5 sbx …`. Plain `timeout` moves sbx out of the terminal's foreground process group, which hung it and blocked Ctrl+C in testing.
 
 5. Watcher

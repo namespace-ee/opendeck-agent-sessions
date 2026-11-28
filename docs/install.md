@@ -1,7 +1,7 @@
 # Installing the plugin
 
 Needs: OpenDeck 2.14+, Node ≥ 20 on the laptop (OpenDeck runs the plugin with the system `node`),
-`sbx`, Konsole, KWin (Plasma 6, `qdbus6`). In the sandboxes: Claude Code, Codex CLI (0.157+, logged in
+`sbx`, `setpriv` (util-linux), Konsole, KWin (Plasma 6, `qdbus6`). In the sandboxes: Claude Code, Codex CLI (0.157+, logged in
 once per sandbox with `codex login`), or both. For a deck without hardware see `virtual-deck.md`.
 
 ## Install or update
@@ -24,7 +24,7 @@ panel was added.
 
 ## What happens
 
-Within seconds the plugin finds your running sandboxes (`sbx ls`). In each one it starts one watcher
+Within seconds the plugin finds your running sandboxes (`sbx events`). In each one it starts one watcher
 (`sbx exec -i <sandbox> bash ~/.local/share/opendeck-agent-sessions/watcher/env.sh`) that reports which agents
 are there and follows them. The only thing it puts in a sandbox is that folder: the watcher's scripts, copied
 in before each start. It starts nothing:
@@ -50,7 +50,7 @@ The plugin also follows Claude Code and Codex on this computer, as one more envi
 with the same keys, colours and presses. A short press opens `claude attach <id>` or
 `codex resume <id> --remote unix://` directly, without sbx. It needs sbx for nothing: without it, only
 local sessions show. It runs one watcher (and, while a Codex daemon runs, `codex app-server proxy`) as
-child processes of the plugin; they end with it, and are never stopped for idleness.
+child processes of the plugin; they end with it.
 
 - **Agent not found** (log: `local/local: agents claude=absent`): OpenDeck started from the desktop may not
   have your shell's `PATH`. The plugin adds `~/.local/bin`, `~/.npm-global/bin`, `~/bin` and
@@ -60,25 +60,18 @@ child processes of the plugin; they end with it, and are never stopped for idlen
 ## Sandbox lifetime
 
 A sandbox stops about 30 s after its last `sbx exec` ends, and the plugin's watcher is an exec too (and the
-Codex proxy, while Codex is up). So the
-plugin decides, per sandbox and every list round, whether to keep watching it:
+Codex proxy, while Codex is up). So:
 
-- **Never wakes a sandbox.** The watcher starts only in a sandbox `sbx ls` just reported running.
-- **Watches every sandbox that is up anyway.** If anything else holds it (an attach window, a shell),
-  the watcher stays, however long nothing works: stopping it would only blind the deck.
-- **Holds a sandbox only while it matters.** It stops a sandbox's watcher (and Codex proxy) only when,
-  for X, none of its sessions was working or blocked, and `sbx inspect <sandbox> --json` shows them as
-  the only sessions. The sandbox then sleeps and its keys go offline. While an agent works they stay,
-  even with every window closed: background sessions don't hold a sandbox, the plugin's execs do.
+- **Watches every running sandbox while any Agent session key is visible**, on any device. A sandbox
+  the plugin watches doesn't sleep.
+- **With no key visible** (deck unplugged, another profile or page), it stops every watcher, proxy and
+  its `sbx events`, and sandboxes sleep on sbx's own rule. A key visible again: it lists them again and
+  watches the running ones.
+- **Never wakes a sandbox.** The watcher starts only in a sandbox `sbx events` reported running.
 - **Never retries the Codex proxy on its own.** When it ends (the daemon was killed or restarted), the
   watcher checks the daemon again, and the proxy is reopened only once it answers.
-- If the client count can't be read, it keeps watching.
-- After such a stop, it watches again as soon as someone attaches, or `last_used_at` moves (an exec
-  that came and went, e.g. `claude --bg` dispatched from a terminal). If the sandbox is still running
-  90 s later with nobody on it, it doesn't sleep (e.g. detached, `sbx run -d`): the plugin watches it
-  again and stops no more until it has been seen stopped.
 
-The plugin log says why: `idle stop: no other client`, `kept past X: 2 other client(s)`, `re-armed: …`.
+The plugin log says when: `no key visible: stopping everything`, `a key is visible: watching`.
 
 ## Keys and windows
 
@@ -104,7 +97,6 @@ Click any Agent session key; the panel below the deck has:
 | Show sessions from: Docker sandboxes (sbx) | on | on/off |
 | Show sessions from: This computer | on | on/off |
 | Free key after (X), minutes | 30 | 1–1440 |
-| Look for sandboxes every, seconds | 30 | 10–600 |
 | Long press after, ms | 600 | 200–3000 |
 
 Turning a source off frees its sessions' keys at once and stops following it (for sbx: no `sbx` call at

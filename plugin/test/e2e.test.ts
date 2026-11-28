@@ -213,7 +213,7 @@ test("settings panel: shows current settings, saves a change, rejects out-of-ran
 	await od.waitFor(() => toPI().length >= 1, 3000, "settings to the panel");
 	assert.deepEqual(toPI()[0].payload, {
 		type: "settings",
-		settings: { timeoutMinutes: 30, lsIntervalSeconds: 30, longPressMs: 600, hosts: { sbx: true, local: false } },
+		settings: { timeoutMinutes: 30, longPressMs: 600, hosts: { sbx: true, local: false } },
 		hosts: [{ id: "sbx", name: "Docker sandboxes (sbx)" }, { id: "local", name: "This computer" }],
 	});
 	assert.equal(toPI()[0].context, "k00");
@@ -230,7 +230,7 @@ test("settings panel: shows current settings, saves a change, rejects out-of-ran
 	assert.equal(p.settings.longPressMs, 600, "unchanged");
 });
 
-test("killing the plugin (SIGKILL) also ends its watcher, so no sandbox is kept awake", async () => {
+test("killing the plugin (SIGKILL) also ends its watcher and its sbx events, so nothing is left behind", async () => {
 	// processes holding the watcher's FIFO open = live watchers
 	const fifoUsers = () => {
 		let n = 0;
@@ -241,9 +241,17 @@ test("killing the plugin (SIGKILL) also ends its watcher, so no sandbox is kept 
 		}
 		return n;
 	};
+	// the fake `sbx events` (a `sleep infinity` with this test's environment)
+	const streams = () => readdirSync("/proc").filter((pid) => {
+		try {
+			return readFileSync(`/proc/${pid}/cmdline`, "utf8") === "sleep\0infinity\0" && readFileSync(`/proc/${pid}/environ`, "utf8").includes(`DECK_FAKE_LOG=${log}\0`);
+		} catch { return false; }
+	}).length;
 	assert.ok(fifoUsers() > 0, "watcher holds the FIFO while the plugin runs");
+	assert.equal(streams(), 1, "one sbx events while the plugin runs");
 	od.kill9();
 	const end = Date.now() + 5000;
-	while (fifoUsers() > 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+	while ((fifoUsers() > 0 || streams() > 0) && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
 	assert.equal(fifoUsers(), 0, "watcher exited after the plugin died");
+	assert.equal(streams(), 0, "sbx events exited after the plugin died");
 });
