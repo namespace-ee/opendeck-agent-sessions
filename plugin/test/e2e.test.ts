@@ -2,7 +2,8 @@
 // Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync, readlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync, readlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,7 @@ const agentsFile = join(tmp, "agents.json");
 const log = join(tmp, "fake.log");
 const fifo = join(tmp, "claude-watch.fifo");
 const home = join(tmp, "home");
+mkdirSync(home); // a sandbox has its $HOME: the watcher is copied in under it
 
 type Row = { id: string; sessionId: string; name: string; startedAt: number; state: string };
 const row = (id: string, startedAt: number, state: string): Row & { kind: string; status: string; cwd: string } => ({
@@ -65,6 +67,17 @@ after(async () => {
 test("first snapshot fills keys in sort order, the rest stay empty", async () => {
 	await od.waitFor(() => od.label("k00") === "working" && od.label("k01") === "blocked", 8000, "first states");
 	for (const k of keys.slice(2)) assert.equal(od.label(k), "", `${k} empty`);
+});
+
+test("the watcher is copied into the sandbox's ~/.local/share and run from there by path: no script in argv", () => {
+	const dir = join(home, ".local/share/opendeck-agent-sessions/watcher");
+	assert.deepEqual(readdirSync(dir).sort(), ["claude-notify.cjs", "claude.sh", "codex.sh", "env.sh"]);
+	const execs = logLines().filter((l) => l.startsWith("sbx exec -i local env "));
+	assert.ok(execs.length > 0, "watcher exec logged");
+	for (const l of execs) assert.match(l, new RegExp(`^sbx exec -i local env DECK_AGENTS=claude codex DECK_REFRESH=\\d+ bash ${dir}/env\\.sh$`));
+	const ps = execFileSync("ps", ["-eo", "args"], { encoding: "utf8" }).split("\n");
+	assert.ok(ps.some((l) => l.startsWith(`node ${dir}/claude-notify.cjs `) && l.endsWith(" 50")), "notifier run by path");
+	assert.ok(!ps.some((l) => l.includes(home) && l.includes("bash -c")), "no bash -c");
 });
 
 test("a nudge updates a key within a second, other keys keep their place", async () => {

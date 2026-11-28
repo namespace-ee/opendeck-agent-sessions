@@ -15,16 +15,26 @@ export interface RunOptions {
 	killAfterSec: number;
 	/** `timeout --foreground`: keep the child in our process group, so it can't take the terminal. */
 	foreground?: boolean;
+	/** Written to the child's stdin, which is then closed (default: closed at once). */
+	input?: Buffer;
 }
 
 /** Runs argv under GNU `timeout`. Never rejects: a failure is a non-zero code. */
-export function run(argv: string[], o: RunOptions): Promise<RunResult> {
+export async function run(argv: string[], o: RunOptions): Promise<RunResult> {
+	const r = await runBytes(argv, o);
+	return { code: r.code, stdout: r.stdout.toString("utf8"), stderr: r.stderr };
+}
+
+/** run(), with stdout as bytes (e.g. a tar stream). */
+export function runBytes(argv: string[], o: RunOptions): Promise<{ code: number; stdout: Buffer; stderr: string }> {
 	const t = [...(o.foreground ? ["--foreground"] : []), "-k", String(o.killAfterSec), String(o.timeoutSec)];
 	return new Promise((resolve) => {
-		execFile("timeout", [...t, ...argv], { maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
+		const child = execFile("timeout", [...t, ...argv], { maxBuffer: 4 << 20, encoding: "buffer" }, (err, stdout, stderr) => {
 			const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
-			resolve({ code, stdout, stderr });
+			resolve({ code, stdout, stderr: stderr.toString("utf8") });
 		});
+		child.stdin?.on("error", () => {}); // a child that exits without reading must not crash the plugin
+		child.stdin?.end(o.input);
 	});
 }
 

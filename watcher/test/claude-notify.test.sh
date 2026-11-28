@@ -28,7 +28,7 @@ mkdir "$C/jobs/j1"; put "$C/jobs/j1/state.json" '{"state":"working","tokens":1,"
 put "$C/daemon/roster.json" '{"workers":{"j1":{}},"updatedAt":1}'
 
 mkfifo "$T/stdin"; sleep 3600 > "$T/stdin" & SP=$! # the plugin's pipe; killing SP = plugin gone
-PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash -c "$(cat "$HERE/claude.sh" "$HERE/env.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
+PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash "$HERE/env.sh" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
 for _ in $(seq 50); do [ "$(snaps)" -ge 1 ] && break; sleep 0.1; done
 settle
 check "first snapshot at start" "$(snaps)" 1
@@ -71,7 +71,7 @@ check "session file gone: read" "$(calls)" $((base + 6))
 put "$C/sessions/101.json" 'not json yet'; settle
 check "unparseable file: read (assume changed)" "$(calls)" $((base + 7))
 
-np=$(pgrep -f "node -e .*$C" | head -1)
+np=$(pgrep -f "claude-notify.cjs $C" | head -1)
 kill "$SP"; SP=""
 for _ in $(seq 30); do kill -0 "$WP" 2>/dev/null || break; sleep 0.1; done
 check "plugin gone: watcher exits" "$(kill -0 "$WP" 2>/dev/null && echo running || echo gone)" gone
@@ -82,7 +82,7 @@ WP=""
 # Starts before ~/.claude exists (fresh sandbox): picks it up when it appears.
 rm -rf "$C"; : > "$CALLS"; : > "$OUT"; agents working busy
 sleep 3600 > "$T/stdin" & SP=$!
-PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash -c "$(cat "$HERE/claude.sh" "$HERE/env.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
+PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash "$HERE/env.sh" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
 settle
 mkdir -p "$C/sessions"; settle
 put "$C/sessions/100.json" '{"kind":"bg","status":"busy"}'; settle
@@ -92,7 +92,7 @@ check "config dir created later: still notified" "$(calls)" 2
 # A watcher with only the fake claude to find (HOME has no ~/.local/bin/claude, PATH no other claude).
 kill "$SP" 2>/dev/null; for _ in $(seq 30); do kill -0 "$WP" 2>/dev/null || break; sleep 0.1; done
 : > "$OUT"; sleep 3600 > "$T/stdin" & SP=$!
-HOME=$T PATH="$T/bin:/usr/bin:/bin" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash -c "$(cat "$HERE/claude.sh" "$HERE/env.sh")" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
+HOME=$T PATH="$T/bin:/usr/bin:/bin" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash "$HERE/env.sh" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
 settle
 mv "$T/bin/claude" "$T/claude.off"; sleep 2.5
 check "claude gone: absent" "$(grep '"t":"agents"' "$OUT" | tail -1)" '{"t":"agents","states":{"claude":"absent"}}'

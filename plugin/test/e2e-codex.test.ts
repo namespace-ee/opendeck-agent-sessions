@@ -4,7 +4,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,7 @@ const agentsFile = join(tmp, "agents.json");
 const threadsFile = join(tmp, "threads.json");
 const log = join(tmp, "fake.log");
 const home = join(tmp, "home");
+mkdirSync(home); // a sandbox has its $HOME: the watcher is copied in under it
 const logLines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
 
 const THREAD = "01a217fd-0000-7000-8000-000000000001";

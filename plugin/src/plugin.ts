@@ -20,12 +20,12 @@ const actionUUID = pluginId + ACTION_SUFFIX;
 
 // Composition root: one UI, the hosts, the agents. Each is replaceable on its own.
 // Each can be turned off in the settings panel.
-const hosts: HostAdapter[] = [new SbxHost(process.env.DECK_SBX ?? "sbx"), new LocalHost()];
-const script = (name: string) => readFileSync(join(root, "scripts", name), "utf8");
+// The environment watcher: watcher/ (copied as is into the plugin by build.mjs), run in place here, copied into sandboxes.
+const watcher = join(root, "watcher");
+const hosts: HostAdapter[] = [new SbxHost(process.env.DECK_SBX ?? "sbx", watcher), new LocalHost(watcher)];
 const agents = [
-	new ClaudeAgent(script("claude.sh")),
+	new ClaudeAgent(),
 	new CodexAgent({
-		fragment: script("codex.sh"),
 		clientVersion: (JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")) as { Version?: string }).Version ?? "0",
 		pingMs: Number(process.env.DECK_CODEX_PING_MS) || undefined,
 	}),
@@ -53,7 +53,6 @@ const controller = new Controller({
 	},
 	hosts,
 	agents,
-	watcher: script("env.sh"),
 	ui,
 });
 

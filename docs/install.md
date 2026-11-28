@@ -25,8 +25,9 @@ panel was added.
 ## What happens
 
 Within seconds the plugin finds your running sandboxes (`sbx ls`). In each one it starts one watcher
-(`sbx exec -i <sandbox> bash -c …`) that reports which agents are there and follows them. It installs and
-starts nothing:
+(`sbx exec -i <sandbox> bash ~/.local/share/opendeck-agent-sessions/watcher/env.sh`) that reports which agents
+are there and follows them. The only thing it puts in a sandbox is that folder: the watcher's scripts, copied
+in before each start. It starts nothing:
 - **Claude Code:** the watcher watches the files under `/home/agent/.claude` that `claude agents` reads,
   and reads that list only when one of them changes in a way that matters. This needs Node in the
   sandbox. Without Node, it reads the list every 3 minutes. Background sessions (`claude --bg`) get keys.
