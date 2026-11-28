@@ -64,13 +64,14 @@ Codex proxy, while Codex is up). So:
 
 - **Watches every running sandbox while any Agent session key is visible**, on any device. A sandbox
   the plugin watches doesn't sleep.
-- **With no key visible** (deck unplugged, another profile or page), it stops every watcher and proxy,
-  and sandboxes sleep on sbx's own rule. A key visible again: running sandboxes are watched again.
+- **With no key visible** (deck unplugged, another profile or page), it stops every watcher, proxy and
+  its `sbx events`, and sandboxes sleep on sbx's own rule. A key visible again: it lists them again and
+  watches the running ones.
 - **Never wakes a sandbox.** The watcher starts only in a sandbox `sbx events` reported running.
 - **Never retries the Codex proxy on its own.** When it ends (the daemon was killed or restarted), the
   watcher checks the daemon again, and the proxy is reopened only once it answers.
 
-The plugin log says when: `no key visible: stopping every watcher`, `a key is visible: watching`.
+The plugin log says when: `no key visible: stopping everything`, `a key is visible: watching`.
 
 ## Keys and windows
 

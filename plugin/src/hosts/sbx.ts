@@ -32,7 +32,8 @@ export class SbxHost implements HostAdapter {
 		let lastEnd = "";
 		let last: EnvInfo[] = [];
 		const connect = () => {
-			const p = spawnProc([this.sbx, "events", "--json", "sandbox.lifecycle"]);
+			// It never reads stdin, so unlike an exec it can't tell we died: the kernel tells it.
+			const p = spawnProc(["setpriv", "--pdeathsig", "TERM", this.sbx, "events", "--json", "sandbox.lifecycle"]);
 			const feed = new SbxLifecycle();
 			proc = p;
 			createInterface({ input: p.stdout }).on("line", (line) => {

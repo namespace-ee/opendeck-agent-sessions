@@ -18,7 +18,7 @@ interface FakeChannel { agent: string; env: string; sink: ChannelSink; alive: bo
 const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
 
 /** Agents: "claude" is a line agent, "codex" a stream agent (as the real ones). */
-function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: number; watcherRefreshMs?: number; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean } = {}) {
+function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: number; watcherRefreshMs?: number; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean; quietFollow?: boolean } = {}) {
 	const ids = opts.agents ?? ["claude"];
 	let now = 1_000_000;
 	let sbStatus = status as "running" | "stopped";
@@ -37,7 +37,7 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 		name: `Fake ${hid}`,
 		watch: (onChange) => {
 			feeds.set(hid, onChange);
-			onChange([{ name: "a", status: sbStatus }]);
+			if (!opts.quietFollow) onChange([{ name: "a", status: sbStatus }]);
 			return () => feeds.delete(hid);
 		},
 		label: (env) => `[${env}]`,
@@ -156,6 +156,7 @@ test("watched only while a key is visible: none yet, none started; the last one 
 	r.c.load({});
 	await r.c.tick();
 	assert.deepEqual(r.started, [], "no key visible");
+	assert.deepEqual(r.followed(), [], "nor its host followed");
 	r.c.keyAppeared("k0", 0, 0);
 	r.c.keyAppeared("k1", 0, 1);
 	await r.c.tick();
@@ -165,12 +166,31 @@ test("watched only while a key is visible: none yet, none started; the last one 
 	assert.deepEqual(r.stopped, [], "a key still visible");
 	r.c.keyDisappeared("k0");
 	assert.deepEqual([...r.stopped].sort(), ["a", "a:codex"]);
+	assert.deepEqual(r.followed(), [], "host no longer followed");
 	r.advance(10 * MIN);
 	await r.c.tick();
 	assert.equal(r.started.length, 1, "nothing restarts without a key");
 	r.c.keyAppeared("k0", 0, 0);
 	await r.c.tick();
+	assert.deepEqual(r.followed(), ["fh"]);
 	assert.equal(r.started.length, 2);
+	r.c.stop();
+});
+
+test("a key back: nothing starts on the status from before the host reports again", async () => {
+	const r = setup("running", { quietFollow: true });
+	r.c.keyAppeared("k0", 0, 0);
+	r.c.load({});
+	r.setStatus("running");
+	await r.c.tick();
+	assert.equal(r.started.length, 1);
+	r.c.keyDisappeared("k0");
+	r.c.keyAppeared("k0", 0, 0); // followed again, nothing reported yet
+	await r.c.tick();
+	assert.equal(r.started.length, 1, "no exec on a status that may be stale");
+	r.setStatus("running");
+	await r.c.tick();
+	assert.equal(r.started.length, 2, "reported running: watched");
 	r.c.stop();
 });
 

@@ -1,7 +1,7 @@
 // Glue between OpenDeck events, the pure core and the adapters. Talks to hosts, agents and the UI only
 // through their interfaces: nothing here knows sbx, Claude, Codex, Konsole or KWin. Per environment: one
 // watcher (watcher/env.sh with every agent's fragment), plus a channel per stream agent while it is up.
-// Running environments are watched while any of our keys is visible; with none, nothing of ours holds a sandbox.
+// While any of our keys is visible, hosts are followed and running environments watched; with none, nothing runs.
 import { assign, orderSlots, swapSlots, type SlotMap } from "./core/slots.ts";
 import { originKey, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
 import { renderKey, type KeyView } from "./render.ts";
@@ -174,7 +174,7 @@ export class Controller {
 				`X=${this.settings.timeoutMinutes} min, long press ${this.settings.longPressMs} ms`,
 		);
 		this.update(); // draw the keys at once (empty or remembered sessions shown offline): don't wait for the hosts
-		for (const h of this.d.hosts) if (this.isEnabled(h.id)) this.watchHost(h);
+		if (this.watching()) this.followHosts();
 		this.timer = setInterval(() => void this.tick(), ROUND_MS);
 		this.timer.unref?.();
 	}
@@ -217,7 +217,7 @@ export class Controller {
 			if (on === wasOn.get(h.id)) continue;
 			this.d.log(`${h.id}: turned ${on ? "on" : "off"}`);
 			if (!on) this.disableHost(h);
-			else if (this.ready) this.watchHost(h);
+			else if (this.ready && this.watching()) this.watchHost(h);
 		}
 		this.update(); // a shorter X frees keys now
 		this.save();
@@ -269,7 +269,7 @@ export class Controller {
 		this.keys.set(context, { context, row, column });
 		if (first && this.ready) {
 			this.d.log("a key is visible: watching");
-			void this.tick();
+			this.followHosts();
 		}
 		this.drawn.delete(context);
 		this.update();
@@ -286,8 +286,9 @@ export class Controller {
 		if (!this.keys.delete(context)) return;
 		this.drawn.delete(context);
 		if (this.keys.size === 0 && this.ready) {
-			this.d.log("no key visible: stopping every watcher");
+			this.d.log("no key visible: stopping everything");
 			for (const env of this.envs.values()) this.stopEnv(env);
+			this.unfollowHosts();
 		}
 		this.update();
 	}
@@ -483,6 +484,18 @@ export class Controller {
 		if (!this.watching() || env.info.status !== "running") return;
 		if (!env.watcher && (env.watcherExitedAt === null || now - env.watcherExitedAt >= RESTART_BACKOFF_MS)) await this.startWatcher(env);
 		for (const r of env.agents) this.openChannel(env, r);
+	}
+
+	private followHosts(): void {
+		for (const h of this.d.hosts) if (this.isEnabled(h.id)) this.watchHost(h);
+	}
+
+	/** Statuses go stale while unfollowed: an exec on an old "running" would wake a stopped sandbox. */
+	private unfollowHosts(): void {
+		for (const off of this.unwatch.values()) off();
+		this.unwatch.clear();
+		this.hostSummary.clear();
+		for (const env of this.envs.values()) env.info = { ...env.info, status: "unknown" };
 	}
 
 	private watchHost(host: HostAdapter): void {

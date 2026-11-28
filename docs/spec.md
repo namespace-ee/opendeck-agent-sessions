@@ -107,8 +107,9 @@ Keys show the raw state word ("blocked", not "needs you"); empty keys are black.
 A sandbox stops about 30 s after its last exec ends; background sessions don't count, and die with it.
 The watcher and channels are execs, so a watched sandbox doesn't sleep:
 
-- **Watch while a key is visible:** every running environment is watched while at least one of our keys
-  is visible, on any device. With none (unplugged, another profile or page), every watcher and channel stops.
+- **Watch while a key is visible:** hosts are followed and every running environment watched while at
+  least one of our keys is visible, on any device. With none (unplugged, another profile or page), every
+  watcher, channel and `sbx events` stops; until a host reports again, its environments are `unknown`.
 - **Never wake:** the watcher starts only in a sandbox reported `running` (`sbx exec` starts a stopped one).
 - **Stopped:** nothing is started or stopped; its execs end with it.
 
