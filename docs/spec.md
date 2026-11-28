@@ -40,25 +40,28 @@ an **agent** reports sessions in one environment (Claude, Codex), a **UI** shows
 (Plasma 6). The controller knows them only through their interfaces (`plugin/src/{hosts,agents,ui}/`).
 
 ```
-laptop: OpenDeck ─ plugin ─┬─ sbx ls / inspect (every 30 s)
+laptop: OpenDeck ─ plugin ─┬─ sbx events --json sandbox.lifecycle (one, long-lived)
                            ├─ environment watcher: sbx exec -i <sandbox> bash ~/…/env.sh ──▶ sandbox
                            ├─ channel per stream agent while up: sbx exec -i <sandbox> codex app-server proxy
                            ├─ konsole --separate -e sbx exec -it <sandbox> <attach>
                            └─ local host: the same watcher and channels as plain child processes, attach without sbx
 ```
 
-- **Local host** (`hosts/local.ts`): this computer as one more environment, `local`, always running and
-  never stopped for idleness (nothing sleeps). Commands run directly, with `~/.local/bin`,
+- **Local host** (`hosts/local.ts`): this computer as one more environment, `local`, always running.
+  Commands run directly, with `~/.local/bin`,
   `~/.npm-global/bin`, `~/bin`, `/usr/local/bin` and Node's own directory added to `PATH`, since OpenDeck
   started from the desktop may not have the shell's. On by default. Without
   sbx (not installed, daemon down) the local host keeps working; the sbx error is logged once.
 
 - **Hosts on and off** (settings panel, `settings.hosts`): each host can be turned off. Off, it is never
-  listed or exec'd into, its watchers and channels stop for good, and its sessions' keys are freed at once
+  followed or exec'd into, its watchers and channels stop for good, and its sessions' keys are freed at once
   (not shown offline); attach windows already open stay, unfollowed. Off at plugin start: its remembered
-  keys are dropped before the first draw. Turned on, it is listed at once; like a plugin start, that keeps
-  each running sandbox watched for up to X, and a session already done when first seen again gets no key.
-- **Discovery:** `sbx ls --format json` every 30 s, only to find running sandboxes; it never starts one.
+  keys are dropped before the first draw. Turned on, it is followed at once; like a plugin start, a
+  session already done when first seen again gets no key.
+- **Discovery:** one long-lived `sbx events --json sandbox.lifecycle`: a snapshot (a line per sandbox,
+  then `sync`), then `created`/`started`/`stopped`/`deleted`. It ends when the daemon restarts; a new one
+  starts 5 s later and its snapshot covers the gap. Until then every sandbox is `unknown` and gets no new
+  exec: one on a stale `running` would wake a sandbox the restart stopped. It never starts a sandbox.
 - **Environment watcher** (`watcher/env.sh`, which sources every agent's fragment `watcher/<agent>.sh` next
   to it; Claude's file notifier is `watcher/claude-notify.cjs`): run by path as `bash <dir>/env.sh`, one
   long-lived `sbx exec -i` per watched sandbox. On this computer `<dir>` is the plugin's own `watcher/`; in a
@@ -102,15 +105,12 @@ Keys show the raw state word ("blocked", not "needs you"); empty keys are black.
 ## Sandbox lifetime
 
 A sandbox stops about 30 s after its last exec ends; background sessions don't count, and die with it.
-The watcher and channels are execs, so the deck decides per sandbox, every round (`core/lifetime.ts`):
+The watcher and channels are execs, so a watched sandbox doesn't sleep:
 
-- **Never wake:** the watcher starts only in a sandbox just listed `running` (`sbx exec` starts a stopped one).
-- **Watch what is up anyway:** if anything else holds it (an attach window, a shell), the watcher stays.
-- **Idle stop:** the watcher and channels stop only after X with no working or blocked session, and when
-  `sbx inspect <sandbox> --json` → `sessions` shows them as its only clients (1, or 2 while Codex is up). Count unknown: keep watching.
-- **Re-arm:** after an idle stop, watch again when someone attaches or `last_used_at` moves. A sandbox
-  still running 90 s later with nobody on it doesn't sleep (`sbx run -d`): watch it, no more idle stops
-  until it is seen stopped.
+- **Watch while a key is visible:** every running environment is watched while at least one of our keys
+  is visible, on any device. With none (unplugged, another profile or page), every watcher and channel stops.
+- **Never wake:** the watcher starts only in a sandbox reported `running` (`sbx exec` starts a stopped one).
+- **Stopped:** nothing is started or stopped; its execs end with it.
 
 ## Slots and ordering
 
@@ -152,9 +152,10 @@ Tested live with Claude Code 2.1.332, Codex CLI 0.172.0, sbx v0.50.0, Plasma/KWi
 
 **Verified**
 
-- `sbx ls --format json`: `name`, `id`, `agent`, `status`, `last_used_at`, `workspaces[]`, `created_at`;
-  about 0.44 s and 0.24 s CPU; never starts a sandbox. `sbx exec` on a stopped one starts it.
-- `sbx inspect --json` → `sessions` matches the `sbx exec` processes on the laptop.
+- `sbx events --json sandbox.lifecycle`: snapshot then changes, including the idle auto-stop; no event
+  for an exec into a running sandbox; exits 0 on a daemon restart (docs/research/host-side.md §8).
+  `sbx exec` on a stopped sandbox starts it.
+- Unplugging the deck keeps the plugin and its watchers running (docs/research/opendeck.md).
 - Sessions of both agents keep running with no client; 3 concurrent long-lived execs work.
 - `claude agents --json --all` through `sbx exec`: 0.72 s.
 - Codex: broadcast status events, `waitingOnApproval` survives the client leaving, `resume` re-delivers a

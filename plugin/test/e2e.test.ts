@@ -213,7 +213,7 @@ test("settings panel: shows current settings, saves a change, rejects out-of-ran
 	await od.waitFor(() => toPI().length >= 1, 3000, "settings to the panel");
 	assert.deepEqual(toPI()[0].payload, {
 		type: "settings",
-		settings: { timeoutMinutes: 30, lsIntervalSeconds: 30, longPressMs: 600, hosts: { sbx: true, local: false } },
+		settings: { timeoutMinutes: 30, longPressMs: 600, hosts: { sbx: true, local: false } },
 		hosts: [{ id: "sbx", name: "Docker sandboxes (sbx)" }, { id: "local", name: "This computer" }],
 	});
 	assert.equal(toPI()[0].context, "k00");

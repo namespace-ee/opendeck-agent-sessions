@@ -18,41 +18,27 @@ interface FakeChannel { agent: string; env: string; sink: ChannelSink; alive: bo
 const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
 
 /** Agents: "claude" is a line agent, "codex" a stream agent (as the real ones). */
-function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean; heartbeatMs?: number; watcherRefreshMs?: number; noClients?: boolean; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean } = {}) {
+function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: number; watcherRefreshMs?: number; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean } = {}) {
 	const ids = opts.agents ?? ["claude"];
 	let now = 1_000_000;
-	let lastUsed = now;
-	let sbStatus = status;
-	let others = 0; // clients besides ours (attach windows, shells)
-	let clientsUnknown = false;
-	const clientCalls: number[] = [];
+	let sbStatus = status as "running" | "stopped";
+	const feeds = new Map<string, (envs: Array<{ name: string; status: "running" | "stopped" }>) => void>(); // hosts being followed
 	const started: string[] = []; // env of every watcher started
 	const startedOn: string[] = []; // its host
-	// Hold list() / clients() open, to turn a host off while one is in flight.
-	let listGate: Promise<void> | undefined;
-	const listCalls: string[] = [];
-	let clientsGate: Promise<void> | undefined;
-	const gate = (set: (p: Promise<void> | undefined) => void) => { let open!: () => void; set(new Promise<void>((r) => (open = r))); return () => { set(undefined); open(); }; };
+	// Hold watcherDir() open, to change things while a watcher start waits for it.
+	let dirGate: Promise<void> | undefined;
 	const stopped: string[] = []; // "a" for a watcher, "a:codex" for a channel
 	const watchers: FakeWatcher[] = [];
 	const channels: FakeChannel[] = [];
 	const opened: Array<{ title: string; argv: string[] }> = [];
 	let persisted: Persisted = {};
-	const live = () => watchers.filter((w) => w.alive).length + channels.filter((c) => c.alive).length;
 	const mkHost = (hid: string): HostAdapter => ({
 		id: hid,
 		name: `Fake ${hid}`,
-		policy: { idleStop: opts.idleStop ?? true },
-		list: async () => {
-			listCalls.push(hid);
-			if (listGate) await listGate;
-			return [{ name: "a", status: sbStatus, lastUsedAt: lastUsed }];
-		},
-		// Like `sbx inspect`: every live exec counts, ours included.
-		clients: opts.noClients ? undefined : async () => {
-			clientCalls.push(now);
-			if (clientsGate) await clientsGate;
-			return clientsUnknown ? null : others + live();
+		watch: (onChange) => {
+			feeds.set(hid, onChange);
+			onChange([{ name: "a", status: sbStatus }]);
+			return () => feeds.delete(hid);
 		},
 		label: (env) => `[${env}]`,
 		spawn: (env, argv): Proc => {
@@ -74,6 +60,7 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 		},
 		interactiveArgv: (env, argv) => ["host-exec", env, ...argv],
 		watcherDir: async (env) => {
+			if (dirGate) await dirGate;
 			if (opts.watcherDirFails) throw new Error("no tar");
 			return `/w/${hid}/${env}`;
 		},
@@ -123,12 +110,9 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 		else say({ t: "snap", agent: agentId, sessions: [session(id, state)] });
 	};
 	return {
-		c, started, startedOn, stopped, watchers, channels, opened, clientCalls, say, agents, snap,
-		holdList: () => gate((p) => (listGate = p)),
-		listCalls,
-		holdClients: () => gate((p) => (clientsGate = p)),
-		setOthers: (n: number) => { others = n; },
-		setClientsUnknown: (u: boolean) => { clientsUnknown = u; },
+		c, started, startedOn, stopped, watchers, channels, opened, say, agents, snap,
+		holdDir: () => { let open!: () => void; dirGate = new Promise<void>((res) => (open = res)); return () => { dirGate = undefined; open(); }; },
+		followed: () => [...feeds.keys()],
 		persisted: () => persisted,
 		// Like the real ones, live watchers and channels send a heartbeat every 3 min of (fake) time unless made silent.
 		advance: (ms: number) => {
@@ -139,14 +123,15 @@ function setup(status = "running", opts: { agents?: string[]; idleStop?: boolean
 				for (const ch of channels) if (ch.alive && !ch.silent) ch.sink.heartbeat();
 			}
 		},
-		use: () => { lastUsed = now; },
-		setStatus: (s: string) => { sbStatus = s; },
+		/** The host reports a new status, as `sbx events` would. */
+		setStatus: (s: "running" | "stopped") => { sbStatus = s; for (const f of feeds.values()) f([{ name: "a", status: s }]); },
 	};
 }
 
-/** Loaded, first round done, the watcher reporting every agent up. */
-async function running(r: ReturnType<typeof setup>, settings: object = {}) {
-	r.c.load({ settings: { lsIntervalSeconds: 3600, timeoutMinutes: 30, ...settings } });
+/** A key visible, loaded, first round done, the watcher reporting every agent up. */
+async function running(r: ReturnType<typeof setup>) {
+	r.c.keyAppeared("k0", 0, 0);
+	r.c.load({});
 	await r.c.tick();
 	r.agents({ claude: "up", codex: "up" });
 }
@@ -159,10 +144,53 @@ test("one watcher for a running sandbox, none for a stopped one", async () => {
 	r.c.stop();
 
 	const s = setup("stopped");
-	s.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	s.c.keyAppeared("k0", 0, 0);
+	s.c.load({});
 	await s.c.tick();
 	assert.deepEqual(s.started, [], "never exec into a stopped sandbox");
 	s.c.stop();
+});
+
+test("watched only while a key is visible: none yet, none started; the last one gone stops it all; back, watched again", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
+	r.c.load({});
+	await r.c.tick();
+	assert.deepEqual(r.started, [], "no key visible");
+	r.c.keyAppeared("k0", 0, 0);
+	r.c.keyAppeared("k1", 0, 1);
+	await r.c.tick();
+	r.agents({ claude: "up", codex: "up" });
+	assert.equal(r.started.length, 1);
+	r.c.keyDisappeared("k1");
+	assert.deepEqual(r.stopped, [], "a key still visible");
+	r.c.keyDisappeared("k0");
+	assert.deepEqual([...r.stopped].sort(), ["a", "a:codex"]);
+	r.advance(10 * MIN);
+	await r.c.tick();
+	assert.equal(r.started.length, 1, "nothing restarts without a key");
+	r.c.keyAppeared("k0", 0, 0);
+	await r.c.tick();
+	assert.equal(r.started.length, 2);
+	r.c.stop();
+});
+
+test("the host reporting the sandbox started starts its watcher at once; stopped, nothing is stopped or restarted", async () => {
+	const r = setup("stopped");
+	r.c.keyAppeared("k0", 0, 0);
+	r.c.load({});
+	await r.c.tick();
+	assert.deepEqual(r.started, []);
+	r.setStatus("running");
+	await r.c.tick(); // the round the change started
+	assert.deepEqual(r.started, ["a"]);
+	r.setStatus("stopped");
+	await r.c.tick();
+	assert.deepEqual(r.stopped, [], "its execs end with it");
+	r.watchers[0].exit(255);
+	r.advance(10_000);
+	await r.c.tick();
+	assert.equal(r.started.length, 1, "no exec into a stopped sandbox");
+	r.c.stop();
 });
 
 test("the watcher runs env.sh by path from the host's watcher dir, told which agents and its refresh", async () => {
@@ -174,167 +202,10 @@ test("the watcher runs env.sh by path from the host's watcher dir, told which ag
 
 test("no watcher dir (copy failed): no watcher, tried again after the backoff", async () => {
 	const r = setup("running", { watcherDirFails: true });
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	r.c.keyAppeared("k0", 0, 0);
+	r.c.load({});
 	await r.c.tick();
 	assert.deepEqual(r.started, []);
-	r.c.stop();
-});
-
-test("keep-alive while a session is live; idle stop after X without one", async () => {
-	const r = setup();
-	await running(r);
-	r.snap("working");
-	r.advance(40 * MIN);
-	r.snap("working"); // still live: refreshes keep-alive
-	await r.c.tick();
-	assert.deepEqual(r.stopped, [], "kept while working");
-	r.snap("done");
-	r.advance(29 * MIN);
-	await r.c.tick();
-	assert.deepEqual(r.stopped, [], "within X");
-	r.advance(1 * MIN);
-	await r.c.tick();
-	assert.deepEqual(r.stopped, ["a"], "idle stop at X");
-	r.c.stop();
-});
-
-test("a session that stays working past X without a new snapshot keeps the watcher (heartbeats count)", async () => {
-	const r = setup();
-	await running(r);
-	r.snap("working"); // then nothing changes for a long tool call: heartbeats only
-	r.advance(90 * MIN);
-	await r.c.tick();
-	assert.deepEqual(r.stopped, [], "not idle-stopped while working");
-	r.snap("done");
-	r.advance(30 * MIN);
-	await r.c.tick();
-	assert.deepEqual(r.stopped, ["a"], "idle stop X after it finished");
-	r.c.stop();
-});
-
-test("a stream agent's session working past X keeps the environment watched (its channel's heartbeats count)", async () => {
-	const r = setup("running", { agents: ["claude", "codex"] });
-	await running(r);
-	r.snap("working", "x1", "codex");
-	r.advance(90 * MIN);
-	await r.c.tick();
-	assert.deepEqual(r.stopped, []);
-	r.c.stop();
-});
-
-/** Runs to the point where X has passed with nothing live (watcher for "a" running, done session). */
-async function pastX(r: ReturnType<typeof setup>) {
-	await running(r);
-	r.snap("done");
-	r.advance(30 * MIN);
-}
-
-test("clients are only asked for once X has passed with nothing live", async () => {
-	const r = setup();
-	await running(r);
-	r.snap("working");
-	r.advance(20 * MIN);
-	await r.c.tick();
-	r.snap("done");
-	r.advance(29 * MIN);
-	await r.c.tick();
-	assert.deepEqual(r.clientCalls, []);
-	r.c.stop();
-});
-
-test("X passed but someone else holds the sandbox (an attach window): keeps watching", async () => {
-	const r = setup();
-	r.setOthers(1);
-	await pastX(r);
-	await r.c.tick();
-	r.advance(60 * MIN);
-	await r.c.tick();
-	assert.deepEqual(r.stopped, []);
-	r.setOthers(0); // window closed
-	r.advance(1000);
-	await r.c.tick();
-	assert.deepEqual(r.stopped, ["a"], "the watcher was all that held it: idle stop");
-	r.c.stop();
-});
-
-test("client count unknown, or a host that can't tell: keeps watching", async () => {
-	const r = setup();
-	r.setClientsUnknown(true);
-	await pastX(r);
-	await r.c.tick();
-	assert.deepEqual(r.stopped, []);
-	r.c.stop();
-
-	const n = setup("running", { noClients: true });
-	await pastX(n);
-	await n.c.tick();
-	assert.deepEqual(n.stopped, []);
-	n.c.stop();
-});
-
-test("the watcher and an open channel both count as ours; idle stop ends both", async () => {
-	const r = setup("running", { agents: ["claude", "codex"] });
-	await pastX(r);
-	assert.equal(r.channels.length, 1);
-	await r.c.tick();
-	assert.deepEqual([...r.stopped].sort(), ["a", "a:codex"]);
-	r.c.stop();
-});
-
-test("after an idle stop the sandbox sleeps: nothing restarts it; started again, it is watched", async () => {
-	const r = setup();
-	await pastX(r);
-	await r.c.tick(); // idle stop
-	r.setStatus("stopped");
-	r.advance(60 * MIN);
-	await r.c.tick();
-	assert.equal(r.started.length, 1, "never exec into a stopped sandbox");
-	r.setStatus("running"); // someone started it
-	r.advance(1000);
-	await r.c.tick();
-	assert.equal(r.started.length, 2);
-	r.c.stop();
-});
-
-test("after an idle stop: re-armed as soon as someone attaches", async () => {
-	const r = setup();
-	await pastX(r);
-	await r.c.tick(); // idle stop
-	r.advance(30_000);
-	await r.c.tick();
-	assert.equal(r.started.length, 1, "still running, nobody on it: waiting for it to sleep");
-	r.setOthers(1);
-	r.advance(30_000);
-	await r.c.tick();
-	assert.equal(r.started.length, 2, "re-armed");
-	r.c.stop();
-});
-
-test("after an idle stop: re-armed when used since (an exec that came and went)", async () => {
-	const r = setup();
-	await pastX(r);
-	await r.c.tick(); // idle stop
-	r.advance(10_000);
-	r.use();
-	r.advance(10_000);
-	await r.c.tick();
-	assert.equal(r.started.length, 2);
-	r.c.stop();
-});
-
-test("still running 90 s after an idle stop with nobody on it: it doesn't sleep; watched, no more idle stops", async () => {
-	const r = setup();
-	await pastX(r);
-	await r.c.tick(); // idle stop
-	r.advance(89_000);
-	await r.c.tick();
-	assert.equal(r.started.length, 1);
-	r.advance(1000);
-	await r.c.tick();
-	assert.equal(r.started.length, 2, "re-armed");
-	r.advance(5 * 60 * MIN);
-	await r.c.tick();
-	assert.deepEqual(r.stopped, ["a"], "no second idle stop: no cycling");
 	r.c.stop();
 });
 
@@ -358,11 +229,11 @@ test("a watcher that dies on its own restarts after the backoff, if the sandbox 
 
 test("after an unexpected watcher end, the restart comes right after the backoff, not at the next round", async () => {
 	const r = setup();
-	await running(r, { lsIntervalSeconds: 600 }); // next regular round is 10 min away
+	await running(r); // next regular round is 30 s away
 	r.watchers[0].exit(1);
 	r.advance(6000); // fake clock past the 5 s backoff
 	await new Promise((res) => setTimeout(res, 5600)); // the scheduled restart fires after ~5.2 s real time
-	assert.equal(r.started.length, 2, "restarted without waiting for the 10 min round");
+	assert.equal(r.started.length, 2, "restarted without waiting for the next round");
 	r.c.stop();
 });
 
@@ -499,10 +370,10 @@ test("a channel we closed is reopened as soon as it has exited if its agent is u
 	r.c.stop();
 });
 
-test("an idle stop reopens nothing, even if a channel exits before the watcher does", async () => {
+test("the last key gone reopens nothing, even if a channel exits before the watcher does", async () => {
 	const r = setup("running", { agents: ["claude", "codex"], slowStop: true });
-	await pastX(r);
-	await r.c.tick(); // idle stop: both told to stop, both still exiting
+	await running(r);
+	r.c.keyDisappeared("k0"); // both told to stop, both still exiting
 	r.channels[0].exit(143); // the channel exits first, while the watcher is still there
 	assert.equal(r.channels.length, 1, "not reopened");
 	r.watchers[0].exit(143);
@@ -511,7 +382,8 @@ test("an idle stop reopens nothing, even if a channel exits before the watcher d
 
 test("an agent that isn't installed gets nothing; installed later, it is picked up by the same watcher", async () => {
 	const r = setup("running", { agents: ["claude", "codex"] });
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
+	r.c.keyAppeared("k0", 0, 0);
+	r.c.load({});
 	await r.c.tick();
 	r.agents({ claude: "up", codex: "absent" });
 	await r.c.tick();
@@ -532,16 +404,6 @@ test("the watcher ending closes the channels too; they reopen once a new watcher
 	assert.equal(r.channels.length, 1, "new watcher, nothing reported yet");
 	r.agents({ claude: "up", codex: "up" });
 	assert.equal(r.channels.length, 2);
-	r.c.stop();
-});
-
-test("a host with idleStop off never stops the watcher for idleness", async () => {
-	const r = setup("running", { idleStop: false });
-	await running(r);
-	r.snap("done");
-	r.advance(120 * MIN);
-	await r.c.tick();
-	assert.deepEqual(r.stopped, []);
 	r.c.stop();
 });
 
@@ -576,52 +438,31 @@ test("turned off: its watcher and channels stop for good, its keys are freed at 
 	r.c.updateSettings({ hosts: { fh: false } });
 	assert.deepEqual([...r.stopped].sort(), ["a", "a:codex"]);
 	assert.equal(r.persisted().slots?.["c1-uuid"], undefined, "key freed, not left offline");
-	const lists = r.listCalls.length;
+	assert.deepEqual(r.followed(), [], "its host no longer followed");
 	r.advance(10 * MIN);
 	await r.c.tick();
 	assert.equal(r.started.length, 1, "no restart, no new watcher while off");
-	assert.equal(r.listCalls.length, lists, "not even listed (no sbx ls) while off");
 	r.c.updateSettings({ hosts: { fh: true } });
-	await r.c.tick();
 	await r.c.tick();
 	assert.equal(r.started.length, 2, "watched again");
 	r.c.stop();
 });
 
-test("turned off while its list is in flight: when the list arrives, nothing is created", async () => {
-	const r = setup();
-	r.c.load({ settings: { lsIntervalSeconds: 3600 } });
-	await r.c.tick();
-	r.watchers[0].exit(1); // so a later round would want to start one
-	r.c.updateSettings({ hosts: { fh: false } });
-	r.c.updateSettings({ hosts: { fh: true } });
-	const release = r.holdList();
-	r.advance(10_000);
-	const round = r.c.tick();
-	await new Promise((res) => setImmediate(res));
-	r.c.updateSettings({ hosts: { fh: false } });
-	release();
-	await round;
-	await new Promise((res) => setImmediate(res));
-	await r.c.tick();
-	assert.equal(r.started.length, 1, "no watcher for a host turned off mid-list");
-	r.c.stop();
-});
-
-test("turned off while its client count is in flight: no watcher starts after it", async () => {
-	const r = setup();
-	await pastX(r);
-	await r.c.tick(); // idle stop
-	r.setOthers(1); // someone attaches: the next round would re-arm (after asking for clients)
-	const release = r.holdClients();
-	r.advance(30_000);
-	const round = r.c.tick();
-	await new Promise((res) => setImmediate(res));
-	r.c.updateSettings({ hosts: { fh: false } });
-	release();
-	await round;
-	assert.equal(r.started.length, 1);
-	r.c.stop();
+test("turned off, or the last key gone, while a watcher start waits for its dir: no watcher starts", async () => {
+	for (const change of ["host off", "no key"]) {
+		const r = setup();
+		const release = r.holdDir();
+		r.c.keyAppeared("k0", 0, 0);
+		r.c.load({});
+		const round = r.c.tick();
+		await new Promise((res) => setImmediate(res));
+		if (change === "host off") r.c.updateSettings({ hosts: { fh: false } });
+		else r.c.keyDisappeared("k0");
+		release();
+		await round;
+		assert.deepEqual(r.started, [], change);
+		r.c.stop();
+	}
 });
 
 test("turned off, its dying watcher still says codex=up: no channel opens", async () => {
@@ -637,14 +478,15 @@ test("turned off, its dying watcher still says codex=up: no channel opens", asyn
 	r.c.stop();
 });
 
-test("started with a host off: its remembered keys are dropped at once and it is never listed", async () => {
+test("started with a host off: its remembered keys are dropped at once and it is never followed", async () => {
 	const r = setup();
 	r.c.keyAppeared("k0", 0, 0);
 	r.c.load({
-		settings: { lsIntervalSeconds: 3600, hosts: { fh: false } },
+		settings: { hosts: { fh: false } },
 		slots: { "c1-uuid": { slot: 0, host: "fh", env: "a", agent: "claude", id: "c1", name: "c1", state: "working", inactiveSince: null } },
 	});
 	assert.deepEqual(r.persisted().slots ?? {}, {}, "not shown offline");
+	assert.deepEqual(r.followed(), []);
 	await r.c.tick();
 	assert.deepEqual(r.started, []);
 	r.c.keyDown("k0");

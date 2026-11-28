@@ -1,11 +1,11 @@
 // Glue between OpenDeck events, the pure core and the adapters. Talks to hosts, agents and the UI only
 // through their interfaces: nothing here knows sbx, Claude, Codex, Konsole or KWin. Per environment: one
 // watcher (watcher/env.sh with every agent's fragment), plus a channel per stream agent while it is up.
+// Running environments are watched while any of our keys is visible; with none, nothing of ours holds a sandbox.
 import { assign, orderSlots, swapSlots, type SlotMap } from "./core/slots.ts";
-import { decide, newLife, type Clients, type EnvInfo, type EnvLife } from "./core/lifetime.ts";
-import { originKey, isLive, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
+import { originKey, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
 import { renderKey, type KeyView } from "./render.ts";
-import type { HostAdapter } from "./hosts/host.ts";
+import type { EnvInfo, HostAdapter } from "./hosts/host.ts";
 import type { AgentAdapter, Channel } from "./agents/agent.ts";
 import { parseWatcherLine, type AgentState } from "./core/watcher.ts";
 import type { Proc } from "./sys/proc.ts";
@@ -13,24 +13,20 @@ import { createInterface } from "node:readline";
 import type { UiAdapter, WindowRef } from "./ui/ui.ts";
 
 export interface Settings {
-	/** Spec: X, e.g. 30 min. A non-live session frees its key after X; an environment whose watcher and channels are all that
-	 *  holds it lets go of them after X without a live session (core/lifetime.ts). */
+	/** Spec: X, e.g. 30 min. A non-live session frees its key after X. */
 	timeoutMinutes: number;
-	/** Spec: every 30 s. How often hosts list their environments. */
-	lsIntervalSeconds: number;
 	/** Not in spec (default, to confirm): hold at least this long for a long press. */
 	longPressMs: number;
 	/** Host id → on/off (settings panel). A host missing from it is on. */
 	hosts: Record<string, boolean>;
 }
-export const DEFAULT_SETTINGS: Settings = { timeoutMinutes: 30, lsIntervalSeconds: 30, longPressMs: 600, hosts: {} };
+export const DEFAULT_SETTINGS: Settings = { timeoutMinutes: 30, longPressMs: 600, hosts: {} };
 
 type NumericSetting = Exclude<keyof Settings, "hosts">;
 
 /** Allowed range per numeric setting (the settings panel uses the same limits). */
 export const SETTING_LIMITS: Record<NumericSetting, [number, number]> = {
 	timeoutMinutes: [1, 1440],
-	lsIntervalSeconds: [10, 600],
 	longPressMs: [200, 3000],
 };
 
@@ -95,7 +91,7 @@ interface AgentRun {
 	/** `sessions` are current: reported by the watcher (line agent) or the channel (stream agent). */
 	online: boolean;
 	channel?: Channel;
-	/** We closed it (idle stop, agent down). */
+	/** We closed it (no key visible, agent down). */
 	channelStopping?: boolean;
 	/** When it ended on its own: reopen only after a backoff. */
 	channelExitedAt: number | null;
@@ -108,7 +104,7 @@ interface AgentRun {
 
 interface Watcher {
 	proc: Proc;
-	/** We stopped it for idleness. */
+	/** We stopped it on purpose (no key visible, host turned off). */
 	stopping: boolean;
 	lastLineAt: number;
 }
@@ -117,13 +113,11 @@ interface Watcher {
 interface Env {
 	host: HostAdapter;
 	info: EnvInfo;
-	life: EnvLife;
 	watcher?: Watcher;
 	/** When the watcher ended on its own (exec dropped, hung): restart only after a backoff. */
 	watcherExitedAt: number | null;
 	agents: AgentRun[];
-	/** Last lifetime note and agent states logged, so what holds for many rounds is logged once. */
-	note?: string;
+	/** Last agent states logged, so what holds for many rounds is logged once. */
 	agentsNote?: string;
 }
 
@@ -135,8 +129,7 @@ const RESTART_BACKOFF_MS = 5_000;
 /** A channel that keeps failing (its daemon answers, its proxy doesn't) is retried at most this rarely. */
 const CHANNEL_BACKOFF_MAX_MS = 5 * 60_000;
 const channelBackoffMs = (r: AgentRun): number => Math.min(RESTART_BACKOFF_MS * 2 ** Math.max(0, r.channelFailures - 1), CHANNEL_BACKOFF_MAX_MS);
-/** sbx stops a sandbox 30 s after its last exec ends; one list round (30 s) and slack on top. */
-const SLEEP_GRACE_MS = 90_000;
+const ROUND_MS = 30_000;
 
 export class Controller {
 	private keys = new Map<string, KeyPos>();
@@ -154,7 +147,8 @@ export class Controller {
 	private chord: { timer: ReturnType<typeof setTimeout> | undefined; fired: boolean } | undefined;
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private ready = false;
-	private lastLsSummary = new Map<string, string>();
+	private hostSummary = new Map<string, string>();
+	private unwatch = new Map<string, () => void>();
 	private inflight: Promise<void> | undefined;
 	private readonly d: Deps;
 	private readonly hostById: Map<string, HostAdapter>;
@@ -177,11 +171,11 @@ export class Controller {
 		this.d.log(
 			`started: ${this.keys.size} key(s) placed, ${Object.keys(this.slots).length} remembered session(s); ` +
 				`hosts ${this.d.hosts.map((h) => `${h.id}${this.isEnabled(h.id) ? "" : " (off)"}`).join(", ")}, agents ${this.d.agents.map((a) => a.id).join(", ")}, ui ${this.d.ui.id}; ` +
-				`X=${this.settings.timeoutMinutes} min, list every ${this.settings.lsIntervalSeconds} s, long press ${this.settings.longPressMs} ms`,
+				`X=${this.settings.timeoutMinutes} min, long press ${this.settings.longPressMs} ms`,
 		);
 		this.update(); // draw the keys at once (empty or remembered sessions shown offline): don't wait for the hosts
-		void this.tick();
-		this.timer = setInterval(() => void this.tick(), this.settings.lsIntervalSeconds * 1000);
+		for (const h of this.d.hosts) if (this.isEnabled(h.id)) this.watchHost(h);
+		this.timer = setInterval(() => void this.tick(), ROUND_MS);
 		this.timer.unref?.();
 	}
 
@@ -212,27 +206,18 @@ export class Controller {
 		return Object.fromEntries(Object.entries(slots).filter(([, e]) => this.isEnabled(e.host)));
 	}
 
-	/** From the settings panel. Applies at once (timeouts, list interval, long press, hosts) and saves. */
+	/** From the settings panel. Applies at once (timeout, long press, hosts) and saves. */
 	updateSettings(input: unknown): { settings: Settings; error?: string } {
 		const { ok, rejected } = validateSettings(input, this.hostIds());
-		const before = this.settings.lsIntervalSeconds;
 		const wasOn = new Map(this.hostIds().map((id) => [id, this.isEnabled(id)]));
 		this.settings = this.merge(this.settings, ok);
 		if (Object.keys(ok).length) this.d.log(`settings: ${JSON.stringify(ok)}`);
-		let turnedOn = false;
 		for (const h of this.d.hosts) {
 			const on = this.isEnabled(h.id);
 			if (on === wasOn.get(h.id)) continue;
 			this.d.log(`${h.id}: turned ${on ? "on" : "off"}`);
-			if (on) turnedOn = true;
-			else this.disableHost(h);
-		}
-		// A round in progress may have started before the change: run a fresh one after it.
-		if (this.ready && turnedOn) void this.tick().then(() => this.tick());
-		if (this.ready && this.settings.lsIntervalSeconds !== before) {
-			if (this.timer) clearInterval(this.timer);
-			this.timer = setInterval(() => void this.tick(), this.settings.lsIntervalSeconds * 1000);
-			this.timer.unref?.();
+			if (!on) this.disableHost(h);
+			else if (this.ready) this.watchHost(h);
 		}
 		this.update(); // a shorter X frees keys now
 		this.save();
@@ -242,16 +227,18 @@ export class Controller {
 	/** Turned off in the panel: let go of its environments for good and free its sessions' keys at once. Attach
 	 *  windows already open are the user's: they stay, only no longer followed. */
 	private disableHost(host: HostAdapter): void {
+		this.unwatch.get(host.id)?.();
+		this.unwatch.delete(host.id);
 		for (const [k, env] of this.envs) {
 			if (env.host !== host) continue;
 			this.stopEnv(env);
 			this.envs.delete(k);
 		}
-		this.lastLsSummary.delete(host.id);
+		this.hostSummary.delete(host.id);
 		this.slots = this.withoutDisabledHosts(this.slots);
 	}
 
-	/** Stops an environment's watcher and channels on purpose (idle stop, host turned off): no restart follows. */
+	/** Stops an environment's watcher and channels on purpose (no key visible, host turned off): no restart follows. */
 	private stopEnv(env: Env): void {
 		for (const r of env.agents) r.state = undefined; // nothing reopens while they all end
 		if (env.watcher) {
@@ -268,6 +255,7 @@ export class Controller {
 
 	stop(): void {
 		if (this.timer) clearInterval(this.timer);
+		for (const off of this.unwatch.values()) off();
 		for (const env of this.envs.values()) {
 			env.watcher?.proc.stop();
 			for (const r of env.agents) r.channel?.stop();
@@ -277,7 +265,12 @@ export class Controller {
 	// ── OpenDeck events ────────────────────────────────────────────────
 
 	keyAppeared(context: string, row: number, column: number): void {
+		const first = this.keys.size === 0;
 		this.keys.set(context, { context, row, column });
+		if (first && this.ready) {
+			this.d.log("a key is visible: watching");
+			void this.tick();
+		}
 		this.drawn.delete(context);
 		this.update();
 		// A key dragged onto the deck kept the action icon although its image had been sent: OpenDeck can
@@ -290,9 +283,17 @@ export class Controller {
 	}
 
 	keyDisappeared(context: string): void {
-		this.keys.delete(context);
+		if (!this.keys.delete(context)) return;
 		this.drawn.delete(context);
+		if (this.keys.size === 0 && this.ready) {
+			this.d.log("no key visible: stopping every watcher");
+			for (const env of this.envs.values()) this.stopEnv(env);
+		}
 		this.update();
+	}
+
+	private watching(): boolean {
+		return this.keys.size > 0;
 	}
 
 	// Presses. One key: short press on release, long press once held for longPressMs.
@@ -454,7 +455,7 @@ export class Controller {
 
 	// ── environments, watchers and channels ────────────────────────────
 
-	/** One round: list every host, then start/stop watchers and channels. Rounds never overlap: a call during a round waits for it. */
+	/** Rounds never overlap: a call during a round waits for it. */
 	tick(): Promise<void> {
 		this.inflight ??= this.round().finally(() => (this.inflight = undefined));
 		return this.inflight;
@@ -462,13 +463,11 @@ export class Controller {
 
 	private async round(): Promise<void> {
 		await this.d.ui.refresh().catch((err) => this.d.log(`window refresh failed: ${String(err)}`));
-		await Promise.all(this.d.hosts.filter((h) => this.isEnabled(h.id)).map((h) => this.listHost(h)));
-		await Promise.all([...this.envs.values()].map((e) => this.lifetime(e)));
+		await Promise.all([...this.envs.values()].map((e) => this.keepWatched(e)));
 		this.update();
 	}
 
-	/** Starts or stops an environment's watcher and channels as core/lifetime.ts decides; asks the host for its clients only when needed. */
-	private async lifetime(env: Env): Promise<void> {
+	private async keepWatched(env: Env): Promise<void> {
 		const now = this.d.now();
 		if (env.watcher && now - env.watcher.lastLineAt > graceMs(this.watcherRefreshMs)) {
 			this.d.log(`${envKey(env)}: no heartbeat, restarting watcher`);
@@ -480,41 +479,23 @@ export class Controller {
 				r.channel.stop();
 			}
 		}
-		const ours = (env.watcher ? 1 : 0) + env.agents.filter((r) => r.channel).length;
-		const cfg = { idleMs: this.settings.timeoutMinutes * 60_000, idleStop: env.host.policy.idleStop, sleepGraceMs: SLEEP_GRACE_MS };
-		let d = decide(env.info, env.life, now, ours, undefined, cfg);
-		if (d.action === "ask") {
-			const clients: Clients = env.host.clients ? await env.host.clients(env.info.name).catch(() => null) : null;
-			d = decide(env.info, env.life, this.d.now(), ours, clients, cfg);
-		}
-		env.life = d.life;
-		if (d.note !== env.note) {
-			if (d.note) this.d.log(`${envKey(env)}: ${d.note}`);
-			env.note = d.note;
-		}
-		if (d.action === "watch") {
-			if (!env.watcher && (env.watcherExitedAt === null || now - env.watcherExitedAt >= RESTART_BACKOFF_MS)) await this.startWatcher(env);
-			for (const r of env.agents) this.openChannel(env, r);
-		} else if (d.action === "idle") {
-			this.stopEnv(env);
-		}
+		// Not running (stopped, unknown): start nothing (an exec would wake it), stop nothing (its execs end with it).
+		if (!this.watching() || env.info.status !== "running") return;
+		if (!env.watcher && (env.watcherExitedAt === null || now - env.watcherExitedAt >= RESTART_BACKOFF_MS)) await this.startWatcher(env);
+		for (const r of env.agents) this.openChannel(env, r);
 	}
 
-	private async listHost(host: HostAdapter): Promise<void> {
-		let list: EnvInfo[];
-		try {
-			list = await host.list();
-		} catch (err) {
-			const msg = String(err);
-			if (msg !== this.lastLsSummary.get(host.id)) this.d.log(msg); // keep the last good list
-			this.lastLsSummary.set(host.id, msg);
-			return;
-		}
-		if (!this.isEnabled(host.id)) return; // turned off while it listed
+	private watchHost(host: HostAdapter): void {
+		if (this.unwatch.has(host.id)) return;
+		this.unwatch.set(host.id, host.watch((list) => this.onHostList(host, list), (msg) => this.d.log(`${host.id}: ${msg}`)));
+	}
+
+	private onHostList(host: HostAdapter, list: EnvInfo[]): void {
+		if (!this.isEnabled(host.id)) return;
 		const summary = list.map((s) => `${s.name}=${s.status}`).join(", ") || "none";
-		if (summary !== this.lastLsSummary.get(host.id)) {
+		if (summary !== this.hostSummary.get(host.id)) {
 			this.d.log(`${host.id}: ${summary}`);
-			this.lastLsSummary.set(host.id, summary);
+			this.hostSummary.set(host.id, summary);
 		}
 		const seen = new Set<string>();
 		for (const info of list) {
@@ -523,7 +504,6 @@ export class Controller {
 			const env: Env = this.envs.get(k) ?? {
 				host,
 				info,
-				life: newLife(this.d.now()),
 				watcherExitedAt: null,
 				agents: this.d.agents.map((agent) => ({
 					key: originKey({ host: host.id, env: info.name, agent: agent.id }),
@@ -541,6 +521,7 @@ export class Controller {
 		for (const [k, env] of this.envs) {
 			if (env.host === host && !seen.has(k) && !env.watcher && env.agents.every((r) => !r.channel)) this.envs.delete(k);
 		}
+		void this.tick();
 	}
 
 	/** The environment watcher: `bash <dir>/env.sh`, a long-lived command, from the directory its host keeps the
@@ -556,7 +537,7 @@ export class Controller {
 			env.watcherExitedAt = this.d.now(); // try again after the backoff
 			return;
 		}
-		if (!this.current(env) || env.watcher) return; // host turned off while it waited
+		if (!this.current(env) || env.watcher || !this.watching()) return; // changed while it waited
 		const argv = ["env", `DECK_AGENTS=${this.d.agents.map((a) => a.id).join(" ")}`, `DECK_REFRESH=${this.watcherRefreshMs / 1000}`, "bash", `${dir}/env.sh`];
 		this.d.log(`${envKey(env)}: starting watcher`);
 		const w: Watcher = { proc: env.host.spawn(env.info.name, argv), stopping: false, lastLineAt: this.d.now() };
@@ -568,23 +549,19 @@ export class Controller {
 
 	private onWatcherLine(env: Env, w: Watcher, line: string): void {
 		if (env.watcher !== w) return;
-		const now = this.d.now();
-		w.lastLineAt = now;
+		w.lastLineAt = this.d.now();
 		const m = parseWatcherLine(line);
 		if (!m) {
 			if (line.trim()) this.d.log(`${envKey(env)}: watcher: ${line.slice(0, 200)}`);
 			return;
 		}
-		if (m.t === "hb") {
-			// Line agents report on change only, so a session that stays working past X sends no snapshot:
-			// a heartbeat while the latest list has a live session counts as live too.
-			for (const r of env.agents) if (r.agent.kind === "line" && r.online) this.noteLive(env, r.sessions, now);
-		} else if (m.t === "agents") {
+		if (m.t === "hb") return;
+		if (m.t === "agents") {
 			this.onAgents(env, m.states);
 		} else {
 			const r = env.agents.find((x) => x.agent.id === m.agent);
 			if (r?.agent.kind !== "line") return;
-			this.onSessions(env, r, r.agent.sessions(m.sessions));
+			this.onSessions(r, r.agent.sessions(m.sessions));
 		}
 	}
 
@@ -607,14 +584,12 @@ export class Controller {
 		this.update();
 	}
 
-	private onSessions(env: Env, r: AgentRun, sessions: AgentSession[]): void {
-		const now = this.d.now();
+	private onSessions(r: AgentRun, sessions: AgentSession[]): void {
 		const counts: Record<string, number> = {};
 		for (const s of sessions) counts[s.state] = (counts[s.state] ?? 0) + 1;
 		this.d.log(`${r.key}: ${sessions.length} session(s) ${JSON.stringify(counts)}`);
 		r.sessions = sessions;
 		r.online = true;
-		this.noteLive(env, sessions, now);
 		this.update();
 	}
 
@@ -623,7 +598,7 @@ export class Controller {
 		env.watcher = undefined;
 		env.watcherExitedAt = w.stopping ? null : this.d.now();
 		env.agentsNote = undefined;
-		this.d.log(`${envKey(env)}: watcher ended (${code}${w.stopping ? ", idle stop" : ""})`);
+		this.d.log(`${envKey(env)}: watcher ended (${code}${w.stopping ? ", stopped" : ""})`);
 		// Without its watcher an environment is offline as a whole: channels go too and reopen once it reports again.
 		for (const r of env.agents) {
 			r.state = undefined;
@@ -653,12 +628,11 @@ export class Controller {
 				r.channelLastLineAt = this.d.now();
 				r.channelReported = true;
 				r.channelFailures = 0;
-				this.onSessions(env, r, sessions);
+				this.onSessions(r, sessions);
 			},
 			heartbeat: () => {
 				if (r.channel !== ch) return;
 				r.channelLastLineAt = this.d.now();
-				this.noteLive(env, r.sessions, r.channelLastLineAt);
 			},
 			log: (msg) => this.d.log(`${r.key}: ${msg}`),
 			exit: (code) => this.onChannelExit(env, r, ch, code),
@@ -691,11 +665,6 @@ export class Controller {
 			if (this.ready) setTimeout(() => void this.tick(), channelBackoffMs(r) + 200).unref?.();
 		}
 		this.update();
-	}
-
-	/** A live session in any of the environment's agents keeps the environment watched. */
-	private noteLive(env: Env, sessions: AgentSession[], now: number): void {
-		if (sessions.some((s) => isLive(s.state))) env.life = { ...env.life, lastLiveAt: now };
 	}
 
 	// ── keys ───────────────────────────────────────────────────────────

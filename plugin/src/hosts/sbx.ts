@@ -1,18 +1,18 @@
-// sbx host: Docker sandboxes. Spec: wrap every short call as `timeout --foreground -k 2 <t> sbx …`;
-// the watcher and channels are long-lived `sbx exec -i <sandbox> …` whose liveness the controller tracks by heartbeat.
-import { parseSbxInspect, parseSbxLs } from "../core/sbx.ts";
-import type { Clients, EnvInfo } from "../core/lifetime.ts";
+// sbx host: Docker sandboxes. The sandbox list comes from one long-lived `sbx events`; short calls are wrapped as
+// `timeout --foreground -k 2 <t> sbx …`; the watcher and channels are long-lived `sbx exec -i <sandbox> …` whose
+// liveness the controller tracks by heartbeat.
+import { createInterface } from "node:readline";
+import { SbxLifecycle } from "../core/sbx.ts";
 import { run, runBytes, spawnProc, type Proc } from "../sys/proc.ts";
-import type { HostAdapter, HostPolicy } from "./host.ts";
+import type { EnvInfo, HostAdapter } from "./host.ts";
 
 /** Where the watcher's scripts live in a sandbox, relative to its $HOME. */
 export const SANDBOX_WATCHER_DIR = ".local/share/opendeck-agent-sessions/watcher";
+export const RECONNECT_MS = 5_000;
 
 export class SbxHost implements HostAdapter {
 	readonly id = "sbx";
 	readonly name = "Docker sandboxes (sbx)";
-	/** Sandboxes stop 30 s after their last exec ends; agents may set themselves up. */
-	readonly policy: HostPolicy = { idleStop: true };
 	private readonly sbx: string;
 	private readonly watcher: string;
 
@@ -23,16 +23,44 @@ export class SbxHost implements HostAdapter {
 		this.watcher = watcher;
 	}
 
-	async list(): Promise<EnvInfo[]> {
-		const r = await run([this.sbx, "ls", "--format", "json"], { timeoutSec: 5, killAfterSec: 2, foreground: true });
-		if (r.code !== 0) throw new Error(`sbx ls failed (${r.code}): ${r.stderr.trim().slice(0, 200)}`);
-		return parseSbxLs(r.stdout);
-	}
-
-	/** `sessions` of `sbx inspect`: the daemon's count of execs holding the sandbox (the deck's own included). */
-	async clients(env: string): Promise<Clients> {
-		const r = await run([this.sbx, "inspect", env, "--json"], { timeoutSec: 5, killAfterSec: 2, foreground: true });
-		return r.code === 0 ? parseSbxInspect(r.stdout) : null;
+	/** The stream ends when the daemon restarts (exit 0) or isn't there; the next one's snapshot covers the gap.
+	 *  Until then every sandbox is unknown: an exec on a stale "running" would wake a stopped one. */
+	watch(onChange: (envs: EnvInfo[]) => void, log: (msg: string) => void): () => void {
+		let proc: Proc | undefined;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let stopped = false;
+		let lastEnd = "";
+		let last: EnvInfo[] = [];
+		const connect = () => {
+			const p = spawnProc([this.sbx, "events", "--json", "sandbox.lifecycle"]);
+			const feed = new SbxLifecycle();
+			proc = p;
+			createInterface({ input: p.stdout }).on("line", (line) => {
+				const envs = feed.line(line);
+				if (!envs) return;
+				lastEnd = "";
+				last = envs;
+				onChange(envs);
+			});
+			p.onExit((code) => {
+				if (stopped) return;
+				const end = `sbx events ended (${code}), reconnecting every ${RECONNECT_MS / 1000} s`;
+				if (end !== lastEnd) log(end);
+				lastEnd = end;
+				if (last.some((e) => e.status !== "unknown")) {
+					last = last.map((e) => ({ ...e, status: "unknown" }));
+					onChange(last);
+				}
+				timer = setTimeout(connect, RECONNECT_MS);
+				timer.unref?.();
+			});
+		};
+		connect();
+		return () => {
+			stopped = true;
+			clearTimeout(timer);
+			proc?.stop();
+		};
 	}
 
 	label(env: string): string {
@@ -53,7 +81,6 @@ export class SbxHost implements HostAdapter {
 		if (x.code !== 0) throw new Error(`copying the watcher into ${env} failed (${x.code}): ${x.stderr.trim().slice(0, 200)}`);
 		return `${home}/${SANDBOX_WATCHER_DIR}`;
 	}
-
 
 	spawn(env: string, argv: string[]): Proc {
 		return spawnProc([this.sbx, "exec", "-i", env, ...argv]);

@@ -158,3 +158,30 @@ Same tag scheme. Sources R1–R14 are listed at the end of this section.
 - R12 https://github.com/docker/sbx-releases/issues/277 ; https://github.com/docker/sbx-releases/issues/653
 - R13 https://github.com/docker/sbx-releases/issues/751 ; https://github.com/docker/sbx-releases/issues/505
 - R14 https://github.com/docker/sbx-releases/issues/663
+
+## 8. `sbx events --json` as a replacement for polling `sbx ls` (2026-11-28, measured on sbx v0.50.0, Linux)
+Context: gnome-keyring-daemon aborts on this machine every 5–12 h (6 core dumps 26–28 Nov, `status=6/ABRT`). Two of the six are preceded in the user journal by the #663 signature: `aes_negotiate: assertion 'session' failed`, then `gkd_secret_service_get_pkcs11_session: assertion 'client' failed` [R14]. The other four log nothing in the 2 min before the abort. sandboxd keeps no lasting D-Bus connection, which fits #663 (reported fixed in v0.51.0). Secret Service traffic was not monitored, by choice. The deck now uses this stream instead of `sbx ls` every 30 s and `sbx inspect`.
+
+**8.1 What it emits** (all **CONFIRMED** by test)
+- `sbx events [TYPE...] [--json]`: NDJSON on stdout, one object per line. stderr gets one human line, `○ listening for all events (Ctrl-C to stop)`. `TYPE` filters by dot-boundary prefix (`sandbox.lifecycle` selects `sandbox.lifecycle.*`).
+- Types seen: `sandbox.lifecycle`, `sandbox.ports`, `policy.network` (every allowed or blocked egress host with counts, so it is noisy), `sync`. **Always filter to `sandbox.lifecycle`**.
+- `sandbox.lifecycle` actions: `created`, `started`, `stopped`, `deleted`. Fields: `action`, `sandbox_name`, `sandbox_id`, `created_at`, `timestamp`, `id` (event UUID), and `seq` on live events only.
+- **Snapshot on subscribe**: the stream starts with one `started`/`stopped` line per existing sandbox, then `{"type":"sync","action":"complete"}`. The `sync` marker is sent even when filtered to `sandbox.lifecycle`. Snapshot lines have no `seq`. So the snapshot *is* the initial `sbx ls`: no separate list is needed at start or reconnect.
+- `seq` counts every event type in the daemon's lifetime (gaps are the filtered-out types) and restarts at 1 after a daemon restart.
+- Sequences seen:
+  - `sbx create` → `created` then `started` about 2 s later (create starts the sandbox).
+  - `sbx rm --force` on a running sandbox → `stopped` then `deleted`.
+  - `sbx stop` → `stopped`.
+  - An exec against a stopped sandbox → `started`.
+  - The idle auto-stop 30 s after the last exec → `stopped` (`deck-test`: exec ended 15:51:03.8, `stopped` 15:51:33.9).
+  - An exec into an already running sandbox emits **nothing**: there is no exec or session event, and `last_used_at` is not in any event.
+
+**8.2 Daemon restart**
+- **CONFIRMED** `sbx daemon restart` ends the stream: `sbx events` **exits 0**, with nothing on stderr. Events during the restart are lost. So every exit, clean or not, means "disconnected": resubscribe, and the new snapshot covers the gap. A daemon restart also stops running sandboxes, and an exec sent meanwhile (e.g. restarting a watcher on the stale "running") waits for the new daemon and boots the sandbox again (seen 2026-11-28): until the new snapshot, treat every sandbox as not running.
+- **LIKELY** the same applies to a daemon crash or `sbx daemon stop`.
+- sbx's own TUI follows the same stream: its binary logs `[Sandbox] event seq gap; reconnecting to re-snapshot` and `[Dashboard] event stream closed; relying on poll`.
+
+**8.3 Not tested**
+- **UNKNOWN** suspend/resume. Client and daemon sleep together on one unix socket, so **LIKELY** the stream survives; a daemon restart after resume ends it, which is handled like any other end.
+- **UNKNOWN** a daemon that is wedged but alive [§1, S12]: the stream has no heartbeat, so it would just go quiet. The watchers' own heartbeats (each an `sbx exec`) would still show such a sandbox offline.
+- **UNKNOWN** keyring reads per stream and per `sbx ls`.

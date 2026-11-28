@@ -16,7 +16,7 @@ sessions run, an **agent** runs them. The controller knows them only through the
 |---|---|
 | `plugin/src/plugin.ts` | Entry point and composition root: picks the UI, hosts and agents |
 | `plugin/src/controller.ts` | Environments (one watcher each, plus channels), keys, slots, windows, settings |
-| `plugin/src/core/` | Pure logic, no I/O: slot assignment, environment lifetime, parsers |
+| `plugin/src/core/` | Pure logic, no I/O: slot assignment, parsers (watcher lines, `sbx events`) |
 | `plugin/src/ui/` | UI adapters: `plasma6.ts` (Konsole windows, KWin focus) |
 | `plugin/src/hosts/` | Host adapters: `sbx.ts` (Docker sandboxes), `local.ts` (this computer) |
 | `plugin/src/agents/` | Agent adapters: `claude.ts` (line agent: sessions through the watcher, `claude attach`), `codex.ts` (stream agent: `codex app-server proxy` channel, `codex resume`) |
@@ -53,7 +53,7 @@ Things that cost time to find out. Record new ones here.
   says `codex=down`. A socket left behind by a killed daemon (sandbox stopped) doesn't
   count: the watcher probes it. Check: `sbx exec <sandbox> codex app-server daemon version` (`"status":"running"`).
 - **Who holds a sandbox awake:** `sbx inspect <sandbox> --json` → `sessions`, the daemon's own count of
-  `sbx exec` clients (the deck's watcher and Codex proxy included); it matches `pgrep -af 'sbx (exec|run)'` on the laptop.
+  `sbx exec` clients; it matches `pgrep -af 'sbx (exec|run)'` on the laptop.
   Don't count processes inside the sandbox: exec'd processes can outlive their closed `sbx exec`.
 - **sbx timing:** a sandbox stops ~30 s after its last exec ends; idle execs are never timed out;
   `last_used_at` moves only when a new exec starts, never while an attach window stays open.
