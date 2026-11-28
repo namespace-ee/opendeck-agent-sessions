@@ -75,7 +75,7 @@ test("short press attaches through this computer's PATH, without sbx", async () 
 	od.keyUp("k00");
 	await od.waitFor(() => logLines().some((l) => l.startsWith("konsole ")), 5000, "konsole launch");
 	const launch = logLines().find((l) => l.startsWith("konsole "))!;
-	assert.match(launch, /^konsole \d+ --separate -p tabtitle=local • task aaaa1111 • blocked -e env PATH=\S*\.local\/bin\S* claude attach aaaa1111$/);
+	assert.match(launch, /^konsole \d+ --separate --workdir \S+\/home -p tabtitle=local • task aaaa1111 • blocked -e env PATH=\S*\.local\/bin\S* claude attach aaaa1111$/);
 	assert.ok(!launch.includes("sbx"));
 });
 
