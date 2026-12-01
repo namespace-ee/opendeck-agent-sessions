@@ -9,30 +9,36 @@ export interface RunResult {
 }
 
 export interface RunOptions {
-	/** Sent SIGTERM after this long. */
+	/** Sent SIGTERM after this long (the result's code is then 124, as with GNU `timeout`). */
 	timeoutSec: number;
 	/** Then SIGKILL after this much longer. */
 	killAfterSec: number;
-	/** `timeout --foreground`: keep the child in our process group, so it can't take the terminal. */
-	foreground?: boolean;
 	/** Written to the child's stdin, which is then closed (default: closed at once). */
 	input?: Buffer;
 }
 
-/** Runs argv under GNU `timeout`. Never rejects: a failure is a non-zero code. */
+/** Runs argv with a time limit. Never rejects: a failure is a non-zero code. */
 export async function run(argv: string[], o: RunOptions): Promise<RunResult> {
 	const r = await runBytes(argv, o);
 	return { code: r.code, stdout: r.stdout.toString("utf8"), stderr: r.stderr };
 }
 
-/** run(), with stdout as bytes (e.g. a tar stream). */
+/** run(), with stdout as bytes (e.g. a tar stream). The child stays in our process group, so it can't take the
+ *  terminal. Timed by our own timers, not GNU `timeout` (not on every macOS). */
 export function runBytes(argv: string[], o: RunOptions): Promise<{ code: number; stdout: Buffer; stderr: string }> {
-	const t = [...(o.foreground ? ["--foreground"] : []), "-k", String(o.killAfterSec), String(o.timeoutSec)];
 	return new Promise((resolve) => {
-		const child = execFile("timeout", [...t, ...argv], { maxBuffer: 4 << 20, encoding: "buffer" }, (err, stdout, stderr) => {
-			const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
+		let timedOut = false;
+		const child = execFile(argv[0], argv.slice(1), { maxBuffer: 4 << 20, encoding: "buffer" }, (err, stdout, stderr) => {
+			clearTimeout(term);
+			clearTimeout(kill);
+			const code = timedOut ? 124 : err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
 			resolve({ code, stdout, stderr: stderr.toString("utf8") });
 		});
+		const term = setTimeout(() => {
+			timedOut = true;
+			child.kill("SIGTERM");
+		}, o.timeoutSec * 1000);
+		const kill = setTimeout(() => child.kill("SIGKILL"), (o.timeoutSec + o.killAfterSec) * 1000);
 		child.stdin?.on("error", () => {}); // a child that exits without reading must not crash the plugin
 		child.stdin?.end(o.input);
 	});
@@ -46,6 +52,14 @@ export interface Proc {
 	onExit(cb: (code: number | null) => void): void;
 	/** SIGTERM, then SIGKILL after 2 s if it is still there. */
 	stop(): void;
+}
+
+/** argv wrapped so the child ends when we do, even if we are SIGKILLed: a shell keeps our stdin pipe and kills the
+ *  child when it reads EOF there (or on SIGTERM). For programs that never read stdin, so can't tell we died
+ *  themselves. Portable replacement for Linux's `setpriv --pdeathsig`. The child's exit code is the shell's. */
+export function tiedArgv(argv: string[]): string[] {
+	const script = 'exec 3<&0; "$@" </dev/null & c=$!; trap \'kill $c 2>/dev/null\' TERM; { cat >/dev/null; kill $c 2>/dev/null; } <&3 & wait $c';
+	return ["/bin/sh", "-c", script, "sh", ...argv];
 }
 
 export function spawnProc(argv: string[]): Proc {
