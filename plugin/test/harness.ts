@@ -88,6 +88,28 @@ export class FakeOpenDeck {
 		this.send({ event: "keyUp", action: this.actionUUID, context, device: "vd", payload: { settings: {}, coordinates: { row: 0, column: 0 } } });
 	}
 
+	get overviewUUID(): string {
+		return this.pluginUUID.replace(/\.sdPlugin$/, "") + ".overview";
+	}
+
+	/** Places a Sessions key (experiment). */
+	placeOverview(context: string, row: number, column: number): void {
+		this.send({ event: "willAppear", action: this.overviewUUID, context, device: "vd", payload: { settings: {}, coordinates: { row, column }, controller: "Keypad", state: 0 } });
+	}
+
+	/** Short press on a Sessions key. */
+	pressOverview(context: string): void {
+		const payload = { settings: {}, coordinates: { row: 0, column: 0 } };
+		this.send({ event: "keyDown", action: this.overviewUUID, context, device: "vd", payload });
+		this.send({ event: "keyUp", action: this.overviewUUID, context, device: "vd", payload });
+	}
+
+	/** The SVG drawn on a key. */
+	svg(context: string): string {
+		const img = this.images.get(context);
+		return img ? Buffer.from(img.split(",")[1], "base64").toString() : "";
+	}
+
 	/** The state label drawn on a key ("" for an empty key). */
 	label(context: string): string {
 		const img = this.images.get(context);

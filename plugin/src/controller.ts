@@ -2,9 +2,9 @@
 // through their interfaces: nothing here knows sbx, Claude, Codex, Konsole or KWin. Per environment: one
 // watcher (watcher/env.sh with every agent's fragment), plus a channel per stream agent while it is up.
 // While any of our keys is visible, hosts are followed and running environments watched; with none, nothing runs.
-import { assign, orderSlots, swapSlots, type SlotMap } from "./core/slots.ts";
+import { assign, orderSlots, overview, recall, swapSlots, type SlotMap } from "./core/slots.ts";
 import { originKey, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
-import { renderKey, type KeyView } from "./render.ts";
+import { renderKey, renderOverview, renderPlaced, type KeyView } from "./render.ts";
 import type { EnvInfo, HostAdapter } from "./hosts/host.ts";
 import type { AgentAdapter, Channel } from "./agents/agent.ts";
 import { parseWatcherLine, type AgentState } from "./core/watcher.ts";
@@ -135,10 +135,14 @@ const RESTART_BACKOFF_MS = 5_000;
 /** A channel that keeps failing (its daemon answers, its proxy doesn't) is retried at most this rarely. */
 const CHANNEL_BACKOFF_MAX_MS = 5 * 60_000;
 const channelBackoffMs = (r: AgentRun): number => Math.min(RESTART_BACKOFF_MS * 2 ** Math.max(0, r.channelFailures - 1), CHANNEL_BACKOFF_MAX_MS);
+/** How long a Sessions key shows "N placed" after a press. */
+const PLACED_FLASH_MS = 1500;
 const ROUND_MS = 30_000;
 
 export class Controller {
 	private keys = new Map<string, KeyPos>();
+	/** Sessions keys (experiment, docs/experiments/sessions-key.md): they hold no session. */
+	private overviewKeys = new Set<string>();
 	private slots: SlotMap = {};
 	private windows: Record<string, WindowRef> = {};
 	/** What we last told each open window (in memory; after a restart the first update re-sends). */
@@ -295,7 +299,7 @@ export class Controller {
 	// ── OpenDeck events ────────────────────────────────────────────────
 
 	keyAppeared(context: string, row: number, column: number): void {
-		const first = this.keys.size === 0;
+		const first = !this.watching();
 		this.keys.set(context, { context, row, column });
 		if (first && this.ready) {
 			this.d.log("a key is visible: watching");
@@ -315,16 +319,71 @@ export class Controller {
 	keyDisappeared(context: string): void {
 		if (!this.keys.delete(context)) return;
 		this.drawn.delete(context);
-		if (this.keys.size === 0 && this.ready) {
-			this.d.log("no key visible: stopping everything");
-			for (const env of this.envs.values()) this.stopEnv(env);
-			this.unfollowHosts();
-		}
+		this.stopIfNothingVisible();
 		this.update();
 	}
 
+	/** A Sessions key: shows the counts, so it keeps everything watched like a session key does. */
+	overviewAppeared(context: string): void {
+		const first = !this.watching();
+		this.overviewKeys.add(context);
+		if (first && this.ready) {
+			this.d.log("a key is visible: watching");
+			this.followHosts();
+		}
+		this.drawn.delete(context);
+		this.update();
+		setTimeout(() => {
+			if (!this.overviewKeys.has(context)) return;
+			this.drawn.delete(context);
+			this.update();
+		}, 500).unref?.(); // OpenDeck's setup race, as for session keys
+	}
+
+	overviewDisappeared(context: string): void {
+		if (!this.overviewKeys.delete(context)) return;
+		this.drawn.delete(context);
+		this.stopIfNothingVisible();
+		this.update();
+	}
+
+	private overviewDownAt = new Map<string, number>();
+	/** After a recall that placed sessions: Sessions keys show "N placed" until `until`. */
+	private placedFlash: { n: number; until: number } | undefined;
+
+	overviewKeyDown(context: string): void {
+		this.overviewDownAt.set(context, this.d.now());
+	}
+
+	/** A short press recalls; a long one (kept free for paging later) does nothing. */
+	overviewKeyUp(context: string): void {
+		const at = this.overviewDownAt.get(context);
+		this.overviewDownAt.delete(context);
+		if (at !== undefined && this.d.now() - at < this.settings.longPressMs) this.recallHidden();
+	}
+
+	/** Hidden sessions onto the free session keys. */
+	private recallHidden(): void {
+		if (!this.ready) return;
+		const { slots, placed } = recall(this.slots, this.keys.size, this.d.now());
+		this.d.log(placed ? `recalled ${placed} session(s) onto free keys` : "recall: nothing to place");
+		if (!placed) return;
+		this.slots = slots;
+		this.placedFlash = { n: placed, until: this.d.now() + PLACED_FLASH_MS };
+		setTimeout(() => this.update(), PLACED_FLASH_MS).unref?.();
+		this.update();
+		this.save();
+	}
+
+	private stopIfNothingVisible(): void {
+		if (this.watching() || !this.ready) return;
+		this.d.log("no key visible: stopping everything");
+		for (const env of this.envs.values()) this.stopEnv(env);
+		this.unfollowHosts();
+	}
+
 	private watching(): boolean {
-		return this.keys.size > 0;
+		return this.keys.size > 0 || this.overviewKeys.size > 0;
 	}
 
 	// Presses. One key: short press on release, long press once held for longPressMs.
@@ -750,6 +809,15 @@ export class Controller {
 				this.d.setImage(k.context, img);
 			}
 		});
+		if (this.overviewKeys.size) {
+			const flash = this.placedFlash && now < this.placedFlash.until ? this.placedFlash : undefined;
+			const img = flash ? renderPlaced(flash.n) : renderOverview(overview(slots, ordered.length));
+			for (const context of this.overviewKeys) {
+				if (this.drawn.get(context) === img) continue;
+				this.drawn.set(context, img);
+				this.d.setImage(context, img);
+			}
+		}
 		this.syncWindows();
 		if (changed) this.save();
 	}

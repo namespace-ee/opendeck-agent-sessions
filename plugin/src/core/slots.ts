@@ -10,6 +10,8 @@ export interface SlotEntry extends Origin {
 	state: KeyState;
 	/** Epoch ms when it last entered a non-live state; null while working/blocked. */
 	inactiveSince: number | null;
+	/** The session's start (epoch ms), if known: orders a recall among sessions that went inactive together. */
+	startedAt?: number;
 }
 
 /** sessionId → entry. A plain object so it serializes as-is. */
@@ -78,7 +80,7 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 			slots[sid] = { ...e, slot: null, state, inactiveSince };
 			continue;
 		}
-		slots[sid] = { slot, ...origin(e), id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince };
+		slots[sid] = { slot, ...origin(e), id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince, startedAt: s?.startedAt ?? e.startedAt };
 		if (slot !== null) used.add(slot);
 	}
 
@@ -88,7 +90,7 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 	for (const s of sessions) {
 		if (s.sessionId in prev) continue;
 		if (isLive(s.state)) candidates.push(s);
-		else slots[s.sessionId] = { slot: null, ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: now };
+		else slots[s.sessionId] = { slot: null, ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: now, startedAt: s.startedAt };
 	}
 
 	// 3. Fill free keys in sort order. Spec (Overflow): when keys are scarce, a waiting blocked session
@@ -102,14 +104,75 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 	}
 	const winnerSet = new Set(winners);
 	[...winners].sort(byPlacement).forEach((s, i) => {
-		slots[s.sessionId] = { slot: free[i], ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: isLive(s.state) ? null : now };
+		slots[s.sessionId] = { slot: free[i], ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: isLive(s.state) ? null : now, startedAt: s.startedAt };
 	});
 	// Losers are still tracked (slot null) so a non-live one doesn't grab a key on a later snapshot.
 	const waiting: Session[] = [];
 	for (const s of candidates) {
 		if (winnerSet.has(s)) continue;
-		slots[s.sessionId] = { slot: null, ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: isLive(s.state) ? null : now };
+		slots[s.sessionId] = { slot: null, ...origin(s), id: s.id, name: s.name, state: s.state, inactiveSince: isLive(s.state) ? null : now, startedAt: s.startedAt };
 		if (isLive(s.state)) waiting.push(s);
 	}
 	return { slots, waiting };
+}
+
+// ── the Sessions key (experiment: docs/experiments/sessions-key.md) ──
+
+/** Free keys: indexes below slotCount that no entry holds. */
+function freeSlots(slots: SlotMap, slotCount: number): number[] {
+	const used = new Set(Object.values(slots).map((e) => e.slot));
+	const free: number[] = [];
+	for (let i = 0; i < slotCount; i++) if (!used.has(i)) free.push(i);
+	return free;
+}
+
+const hidden = (slots: SlotMap) => Object.entries(slots).filter(([, e]) => e.slot === null);
+
+/** Recall order: blocked, working, then the rest newest first (went inactive last, then started last). */
+const recallRank = (e: SlotEntry) => (e.state === "blocked" ? 0 : e.state === "working" ? 1 : 2);
+const byRecall = ([, a]: [string, SlotEntry], [, b]: [string, SlotEntry]) =>
+	recallRank(a) - recallRank(b) || (b.inactiveSince ?? 0) - (a.inactiveSince ?? 0) || (b.startedAt ?? 0) - (a.startedAt ?? 0);
+
+/** Puts hidden sessions (tracked, no key) on the free keys, in recall order. A recalled session that isn't live
+ *  starts X again now. Free keys are filled lowest index first; nothing changes without free keys. */
+export function recall(slots: SlotMap, slotCount: number, now: number): { slots: SlotMap; placed: number } {
+	const free = freeSlots(slots, slotCount);
+	const picks = hidden(slots).sort(byRecall).slice(0, free.length);
+	if (!picks.length) return { slots, placed: 0 };
+	const next: SlotMap = { ...slots };
+	picks.forEach(([sid, e], i) => {
+		next[sid] = { ...e, slot: free[i], inactiveSince: isLive(e.state) ? null : now };
+	});
+	return { slots: next, placed: picks.length };
+}
+
+export interface Overview {
+	total: number;
+	blocked: number;
+	working: number;
+	/** done, failed or stopped */
+	finished: number;
+	offline: number;
+	/** Tracked without a key. */
+	hidden: number;
+	/** What a recall would place now: min(hidden, free keys). */
+	place: number;
+	/** A blocked session has no key. */
+	alert: boolean;
+}
+
+export function overview(slots: SlotMap, slotCount: number): Overview {
+	const all = Object.values(slots);
+	const count = (f: (e: SlotEntry) => boolean) => all.filter(f).length;
+	const hid = hidden(slots);
+	return {
+		total: all.length,
+		blocked: count((e) => e.state === "blocked"),
+		working: count((e) => e.state === "working"),
+		finished: count((e) => e.state === "done" || e.state === "failed" || e.state === "stopped"),
+		offline: count((e) => e.state === "offline"),
+		hidden: hid.length,
+		place: Math.min(hid.length, freeSlots(slots, slotCount).length),
+		alert: hid.some(([, e]) => e.state === "blocked"),
+	};
 }
