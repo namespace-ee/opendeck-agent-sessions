@@ -25,7 +25,7 @@ sessions run, an **agent** runs them. The controller knows them only through the
 | `watcher/` | The environment watcher, run by path in the environment through its host (from the plugin's own `watcher/` here; copied to `~/.local/share/opendeck-agent-sessions/watcher/` in a sandbox): `env.sh` (the loop: agent states, heartbeat, commands), and one fragment per agent, sourced by `env.sh`: `claude.sh` (sessions on file changes, through its notifier `claude-notify.cjs`), `codex.sh` (is the daemon up) |
 | `tools/` | For users: `install-plugin.sh`, `virtual-deck.sh` |
 | `dev/` | For development: headless OpenDeck session, fakes for `sbx`/`claude`/`codex` (+ `codex-daemon`)/`konsole`/`qdbus6` |
-| `docs/` | Spec (`spec.md`), install guide, virtual deck, findings, research (`research/codex.md`: how the Codex daemon behaves) |
+| `docs/` | Spec (`spec.md`), install guide, virtual deck, findings, research (`research/codex.md`: how the Codex daemon behaves), OpenAction catalogue entry and icon (`openaction/`) |
 
 ## Develop
 
@@ -33,7 +33,8 @@ sessions run, an **agent** runs them. The controller knows them only through the
 cd plugin
 npm ci
 npm test          # builds dist/, then unit + end-to-end tests against a fake OpenDeck
-npm run build     # dist/dev.opendeck-agent-sessions.sdPlugin
+npm run build     # dist/ee.namespace.agent-sessions.sdPlugin
+npm run package   # dist/ee.namespace.agent-sessions.zip, the release asset
 watcher/test/claude-notify.test.sh     # reads `claude agents` only on relevant file changes
 watcher/test/claude-heartbeat.test.sh  # busy environment still sends heartbeats
 watcher/test/claude-e2e-local.sh       # watcher against one real local session, start to removal
@@ -41,6 +42,18 @@ watcher/test/codex.test.sh             # Codex up/down: never starts the daemon,
 ```
 
 Install: `docs/install.md`. No device: `docs/virtual-deck.md`.
+
+## Release
+
+OpenDeck's plugin store lists the plugin through the [OpenAction catalogue](https://github.com/OpenActionAPI/plugins)
+and installs the `.zip` of this repo's latest GitHub release.
+
+1. Bump `Version` in `plugin/manifest.json`.
+2. `cd plugin && npm run package`.
+3. Create a GitHub release `v<version>` with `plugin/dist/ee.namespace.agent-sessions.zip` attached.
+
+The catalogue entry and its icon are in `docs/openaction/`. The entry's `name` and `author` must match the
+manifest, and its `description` must match the repo's GitHub description, word for word.
 
 ## Notes
 

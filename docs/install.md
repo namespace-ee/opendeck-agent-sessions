@@ -6,6 +6,10 @@ once per sandbox with `codex login`), or both. For a deck without hardware see `
 
 ## Install or update
 
+From OpenDeck's plugin store: **Plugins → Agent sessions → Install**. To update, install again.
+
+From source:
+
 ```
 /mnt/sandbox/deck/opendeck-agent-sessions/tools/install-plugin.sh
 ```
@@ -104,13 +108,13 @@ Turning a source off frees its sessions' keys at once and stops following it (fo
 all, so its sandboxes can sleep); windows already open stay. Turned back on, it is followed again at once.
 
 Changes apply at once and are saved in
-`~/.config/opendeck/settings/dev.opendeck-agent-sessions.sdPlugin.json` (with the plugin's memory of
+`~/.config/opendeck/settings/ee.namespace.agent-sessions.sdPlugin.json` (with the plugin's memory of
 which session has which key). To reset that memory for development: quit OpenDeck, delete the file,
 start OpenDeck.
 
 ## Logs and removal
 
-Log: `~/.local/share/opendeck/logs/plugins/dev.opendeck-agent-sessions.sdPlugin.log` (start, sandbox
+Log: `~/.local/share/opendeck/logs/plugins/ee.namespace.agent-sessions.sdPlugin.log` (start, sandbox
 list, agent states per sandbox, sessions as `sbx/<sandbox>/<agent>`, session counts, errors).
 
 The plugin leaves nothing in the sandboxes.

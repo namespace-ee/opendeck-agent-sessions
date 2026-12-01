@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 D=${DECK_DEV_DIR:-/tmp/deck-dev-$(id -u)}
 eval "$("$here/headless-session.sh" env)"
-uuid=dev.opendeck-agent-sessions.sdPlugin
+uuid=ee.namespace.agent-sessions.sdPlugin
 # Copy, not symlink: OpenDeck 2.14.2 runs a symlinked plugin but can't serve its icons.
 mkdir -p ~/.config/opendeck/plugins
 rm -rf ~/.config/opendeck/plugins/$uuid
