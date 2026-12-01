@@ -1,8 +1,9 @@
 # Installing the plugin
 
-Needs: OpenDeck 2.14+, Node ≥ 20 on the laptop (OpenDeck runs the plugin with the system `node`),
-`sbx`, `setpriv` (util-linux), Konsole, KWin (Plasma 6, `qdbus6`). In the sandboxes: Claude Code, Codex CLI (0.157+, logged in
-once per sandbox with `codex login`), or both. For a deck without hardware see `virtual-deck.md`.
+Needs: OpenDeck 2.14+, Node ≥ 20 on the laptop (OpenDeck runs the plugin with the system `node`), `sbx` (for
+sandboxes), and a terminal it can drive: on Linux Konsole with KWin (Plasma 6, `qdbus6`); on macOS Ghostty (1.3+),
+iTerm2 or Terminal.app (see *macOS* below). In the sandboxes: Claude Code, Codex CLI (0.157+, logged in once per
+sandbox with `codex login`), or both. For a deck without hardware see `virtual-deck.md`.
 
 ## Install or update
 
@@ -14,7 +15,8 @@ From source:
 /mnt/sandbox/deck/opendeck-agent-sessions/tools/install-plugin.sh
 ```
 
-It copies the built plugin into `~/.config/opendeck/plugins/` and reloads it in the running OpenDeck.
+It copies the built plugin into OpenDeck's plugin folder (`~/.config/opendeck/plugins/` on Linux,
+`~/Library/Application Support/opendeck/plugins/` on macOS) and reloads it in the running OpenDeck.
 To rebuild first: `cd plugin && npm ci && npm run build`. Remove: `tools/install-plugin.sh --remove`.
 
 First time: in OpenDeck's action list, drag **Agents → Agent session** onto every key you want in the
@@ -60,6 +62,25 @@ child processes of the plugin; they end with it.
   have your shell's `PATH`. The plugin adds `~/.local/bin`, `~/.npm-global/bin`, `~/bin` and
   `/usr/local/bin`; for an agent installed elsewhere, link it into `~/.local/bin`.
 - **Turn it off:** in the settings panel, untick **This computer** under *Show sessions from*.
+
+## macOS
+
+The same plugin runs on macOS; only the windows differ. A short press opens the session in a new window of
+**Ghostty** (1.3+, which added AppleScript), **iTerm2** or **Terminal.app**, a second press brings that window to
+the front, a long press replaces it. The plugin picks the first of these that is running when it starts, else the
+first installed; to choose, set `DECK_TERMINAL=ghostty|iterm|terminal` in OpenDeck's environment
+(`launchctl setenv DECK_TERMINAL iterm`, then restart OpenDeck). The log names the choice: `ui macos-<terminal>`.
+
+- **First press:** macOS asks whether OpenDeck may control the terminal (System Settings → Privacy & Security →
+  Automation). Allow it; until then presses do nothing and the log says `osascript failed`.
+- **Window title** follows the session (`<label> • <name> • <state>`). There is no taskbar attention on macOS: a
+  blocked session shows only on its key.
+- **Closing** (long press) stops the window's `claude attach` / `codex resume` / `sbx exec`, not the session; the
+  window then closes (Terminal.app's is closed after it).
+- **PATH:** OpenDeck started from the Dock or Finder has a bare PATH. The plugin adds `~/.local/bin`,
+  `/usr/local/bin` and `/opt/homebrew/bin` (where `sbx` installs with Homebrew) for everything it runs.
+- **bash 3.2:** the watcher runs with `/bin/bash` (3.2) unless a newer `bash` is on PATH. It works with 3.2, polling in
+  whole seconds.
 
 ## Sandbox lifetime
 
