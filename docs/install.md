@@ -65,6 +65,32 @@ child processes of the plugin; they end with it.
 
 ## macOS
 
+### First-time setup
+
+1. **OpenDeck:** download `OpenDeck_<version>_aarch64.dmg` (Apple Silicon) or `_x64.dmg` (Intel) from
+   [OpenDeck's releases](https://github.com/nekename/OpenDeck/releases/latest) and drag OpenDeck into Applications.
+   It is not signed by a known developer: if macOS refuses to open it, open it anyway in System Settings →
+   Privacy & Security (or right-click → Open on older macOS). Quit Elgato's Stream Deck app if it runs: only one
+   program can drive the deck. Plug the deck in; OpenDeck shows it.
+2. **Node ≥ 20:** `brew install node` (OpenDeck runs the plugin with `node` from PATH).
+3. **Build and install the plugin:**
+   ```
+   git clone git@github.com:namespace-ee/opendeck-agent-sessions.git
+   cd opendeck-agent-sessions/plugin && npm ci && npm run build && ../tools/install-plugin.sh
+   ```
+4. **Restart OpenDeck** (Quit from its menu, open it again). A newly installed plugin's actions show in OpenDeck's
+   list only after a restart; updates don't need one.
+5. **Place keys:** drag **Agents → Agent session** onto the keys you want (they fill row by row).
+6. **Pick the terminal:** click one of those keys; in its settings, **Open sessions in**: Automatic, Ghostty,
+   iTerm2 or Terminal.app.
+7. **First press:** macOS asks whether OpenDeck may control the terminal: Allow.
+8. **Sessions:** only background Claude sessions get keys: start one with `claude --bg`, or press `<` in a running
+   session. For Docker sandboxes, sign in once with `sbx login`.
+
+Check the plugin's log in `~/Library/Logs/opendeck/OpenDeck.log` (lines tagged `[Agent sessions]`).
+
+### How it behaves
+
 The same plugin runs on macOS; only the windows differ. A short press opens the session in a new window of
 **Ghostty** (1.3+, which added AppleScript), **iTerm2** or **Terminal.app**, a second press brings that window to
 the front, a long press replaces it. Choose the terminal in the settings panel (**Open sessions in**). On
