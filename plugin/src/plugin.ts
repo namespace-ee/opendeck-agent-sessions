@@ -99,12 +99,13 @@ client.on((e) => {
 	}
 });
 
-process.on("SIGTERM", () => {
+function shutdown(): void {
 	controller.stop();
 	process.exit(0);
-});
+}
+process.on("SIGTERM", shutdown);
 
-await client.connect();
+await client.connect(shutdown);
 client.getGlobalSettings();
 // If the host never answers getGlobalSettings, start with defaults.
 setTimeout(() => {

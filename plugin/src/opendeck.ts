@@ -51,7 +51,8 @@ export class OpenDeckClient {
 		this.args = args;
 	}
 
-	connect(): Promise<void> {
+	/** onClose: OpenDeck went away or is reloading us. */
+	connect(onClose: () => void): Promise<void> {
 		return new Promise((resolve, reject) => {
 			const ws = new WebSocket(`ws://127.0.0.1:${this.args.port}`);
 			this.ws = ws;
@@ -61,7 +62,7 @@ export class OpenDeckClient {
 				resolve();
 			};
 			ws.onerror = () => reject(new Error("websocket error"));
-			ws.onclose = () => process.exit(0); // OpenDeck went away or reloaded us
+			ws.onclose = onClose;
 			ws.onmessage = (m) => {
 				let e: InboundEvent;
 				try {
