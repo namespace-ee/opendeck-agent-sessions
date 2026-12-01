@@ -117,10 +117,14 @@ client.on((e) => {
 	}
 });
 
-process.on("SIGTERM", () => {
+// OpenDeck stops us with SIGTERM or by closing the connection. Either way, stop our children first: Node doesn't when
+// it exits, and their tie to us (tiedArgv, stdin) is then only the fallback for a crash or SIGKILL.
+const shutdown = () => {
 	controller.stop();
 	process.exit(0);
-});
+};
+process.on("SIGTERM", shutdown);
+client.onClose = shutdown;
 
 await client.connect();
 client.getGlobalSettings();

@@ -106,6 +106,18 @@ export class FakeOpenDeck {
 	}
 
 	/** Kills the plugin the hard way (no cleanup possible), as a crash or a forced reload would. */
+	/** Closes the plugin's connection, as OpenDeck does when it quits or reloads the plugin. */
+	disconnect(): void {
+		this.ws?.close();
+	}
+
+	/** Resolves once the plugin process has exited (undefined after `ms`). */
+	async exited(ms = 5000): Promise<number | null | undefined> {
+		if (!this.proc) return undefined;
+		if (this.proc.exitCode !== null) return this.proc.exitCode;
+		return Promise.race([once(this.proc, "exit").then(([code]) => code as number | null), new Promise<undefined>((r) => setTimeout(r, ms))]);
+	}
+
 	kill9(): void {
 		this.proc?.kill("SIGKILL");
 	}
