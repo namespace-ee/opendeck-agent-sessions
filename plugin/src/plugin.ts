@@ -5,13 +5,16 @@ import { fileURLToPath } from "node:url";
 import { OpenDeckClient, parseLaunchArgs } from "./opendeck.ts";
 import { Controller, type Persisted } from "./controller.ts";
 import { SbxHost } from "./hosts/sbx.ts";
-import { LocalHost } from "./hosts/local.ts";
+import { LocalHost, localPath } from "./hosts/local.ts";
 import type { HostAdapter } from "./hosts/host.ts";
 import { ClaudeAgent } from "./agents/claude.ts";
 import { CodexAgent } from "./agents/codex.ts";
 import { Plasma6Ui } from "./ui/plasma6.ts";
 
 export const ACTION_SUFFIX = ".session";
+
+// Started from the desktop, OpenDeck may hand us a bare PATH: find sbx and tar where the user's shell would.
+process.env.PATH = localPath();
 
 const args = parseLaunchArgs(process.argv);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");

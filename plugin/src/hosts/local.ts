@@ -1,6 +1,7 @@
 // Local host: this computer. One environment, always running; commands run directly. On unless turned off in the
 // settings panel. OpenDeck started from the desktop may not have the user's shell PATH (no ~/.local/bin, where
-// Claude Code and Codex install), so every command runs with those directories added.
+// Claude Code and Codex install, nor Homebrew's /opt/homebrew/bin on macOS), so every command runs with those
+// directories added.
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnProc, type Proc } from "../sys/proc.ts";
@@ -13,7 +14,7 @@ export const LOCAL_ENV = "local";
  *  after the existing entries so the user's own order wins. */
 export function localPath(path = process.env.PATH ?? "", home = homedir(), node = process.execPath): string {
 	const dirs = path.split(":").filter(Boolean);
-	for (const d of [join(home, ".local/bin"), join(home, ".npm-global/bin"), join(home, "bin"), "/usr/local/bin", "/usr/bin", "/bin", dirname(node)]) {
+	for (const d of [join(home, ".local/bin"), join(home, ".npm-global/bin"), join(home, "bin"), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin", dirname(node)]) {
 		if (!dirs.includes(d)) dirs.push(d);
 	}
 	return dirs.join(":");
