@@ -1,7 +1,8 @@
 #!/bin/bash
 # Fake osascript: plays a macOS terminal for the macOS UI (src/ui/macos.ts). Tells the scripts apart by what they say
 # (open, list, title, focus, close). State in the directory $DECK_FAKE_OSA: one file per window, named by its key,
-# holding the PID of the launcher it runs. Records "osascript <kind> <args>" to $DECK_FAKE_LOG.
+# holding the PID of the launcher it runs. Records "osascript <kind> <args>" to $DECK_FAKE_LOG. Like a real terminal
+# started from the Dock, it runs the launcher with a bare PATH.
 d=${DECK_FAKE_OSA:?}
 mkdir -p "$d"
 [ "$1" = -e ] || { echo "fake osascript: want -e <script> [args]" >&2; exit 2; }
@@ -19,7 +20,7 @@ echo "osascript $kind $*" >> "${DECK_FAKE_LOG:-/dev/null}"
 case $kind in
 open)
 	key=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-	"$1" </dev/null >/dev/null 2>&1 &
+	env PATH=/usr/bin:/bin:/usr/sbin:/sbin "$1" </dev/null >/dev/null 2>&1 &
 	echo $! > "$d/$key"
 	echo "$key" ;;
 list)

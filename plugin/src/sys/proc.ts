@@ -56,9 +56,11 @@ export interface Proc {
 
 /** argv wrapped so the child ends when we do, even if we are SIGKILLed: a shell keeps our stdin pipe and kills the
  *  child when it reads EOF there (or on SIGTERM). For programs that never read stdin, so can't tell we died
- *  themselves. Portable replacement for Linux's `setpriv --pdeathsig`. The child's exit code is the shell's. */
+ *  themselves. Portable replacement for Linux's `setpriv --pdeathsig`. The child's exit code is the shell's.
+ *  After the child exits by itself the shell is gone too, and EOF follows: then nothing is killed (its PID may
+ *  already be someone else's). */
 export function tiedArgv(argv: string[]): string[] {
-	const script = 'exec 3<&0; "$@" </dev/null & c=$!; trap \'kill $c 2>/dev/null\' TERM; { cat >/dev/null; kill $c 2>/dev/null; } <&3 & wait $c';
+	const script = 'exec 3<&0; "$@" </dev/null & c=$!; trap \'kill $c 2>/dev/null\' TERM; { cat >/dev/null; kill -0 $$ 2>/dev/null && kill $c 2>/dev/null; } <&3 & wait $c';
 	return ["/bin/sh", "-c", script, "sh", ...argv];
 }
 

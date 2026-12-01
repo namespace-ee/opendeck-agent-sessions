@@ -6,10 +6,15 @@
 // of them run a plain path. The launcher writes its PID (then exec's argv, so that is the session's process) and deletes
 // itself.
 //
-// A handle is "<terminal>:<window key>:<pid>". The key is what the terminal's AppleScript finds the window by: Ghostty's
-// terminal id and iTerm2's session id (UUIDs), Terminal.app's window id (a number, reused after the app restarts).
-// Closing stops the PID rather than asking the terminal: Ghostty and iTerm2 would ask "close the running process?";
-// their window then closes by itself, Terminal.app's is closed after it.
+// The terminal is another app with its own environment (started from the Dock: PATH=/usr/bin:/bin:/usr/sbin:/sbin),
+// so the launcher sets the plugin's PATH: `sbx` and the agents are found where the plugin finds them.
+//
+// A handle is "<terminal>:<window key>:<pid>:<start>". The key is what the terminal's AppleScript finds the window
+// by: Ghostty's terminal id and iTerm2's session id (UUIDs), Terminal.app's window id (a number, reused after a
+// re-login). Closing stops the PID rather than asking the terminal: Ghostty and iTerm2 would ask "close the running
+// process?"; their window then closes by itself, Terminal.app's is closed after it. The PID is stopped only while
+// it has the start time the handle recorded, so a PID reused by another process (after a reboot) is never touched.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,6 +36,8 @@ export interface MacConfig {
 	osascript: string; // DECK_OSASCRIPT overrides (a fake in tests)
 	/** Where launchers and their PID files go. */
 	dir?: string;
+	/** Is that terminal installed (default: isInstalled)? Only installed ones are offered. */
+	installed?: (t: MacTerminal) => boolean;
 }
 
 export interface MacRef {
@@ -38,15 +45,34 @@ export interface MacRef {
 	key: string;
 	/** PID of the session's process; 0 if it never reported one. */
 	pid: number;
+	/** That process's start time (ms since the epoch, whole seconds); 0 if unknown. */
+	start: number;
 }
 
 export function parseRef(ref: WindowRef | undefined): MacRef | undefined {
-	const m = /^(ghostty|iterm|terminal):([^:]+):(\d+)$/.exec(ref ?? "");
-	return m ? { terminal: m[1] as MacTerminal, key: m[2], pid: Number(m[3]) } : undefined;
+	const m = /^(ghostty|iterm|terminal):([^:]+):(\d+):(\d+)$/.exec(ref ?? "");
+	return m ? { terminal: m[1] as MacTerminal, key: m[2], pid: Number(m[3]), start: Number(m[4]) } : undefined;
 }
 
 export function formatRef(r: MacRef): WindowRef {
-	return `${r.terminal}:${r.key}:${r.pid}`;
+	return `${r.terminal}:${r.key}:${r.pid}:${r.start}`;
+}
+
+/** Start time of a running process (ms since the epoch, whole seconds); undefined if there is no such process. */
+export function startTimeOf(pid: number): number | undefined {
+	try {
+		const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, stdio: ["ignore", "pipe", "ignore"] });
+		const t = Date.parse(out.trim());
+		return Number.isNaN(t) ? undefined : t;
+	} catch {
+		return undefined;
+	}
+}
+
+const APP_DIRS = ["/Applications", join(homedir(), "Applications"), "/System/Applications/Utilities", "/Applications/Utilities"];
+
+export function isInstalled(t: MacTerminal): boolean {
+	return APP_DIRS.some((d) => existsSync(join(d, APP[t].bundle)));
 }
 
 /** POSIX shell single-quoting. */
@@ -65,8 +91,7 @@ export async function pickTerminal(env = process.env.DECK_TERMINAL): Promise<Mac
 		const r = await run(["pgrep", "-qf", `/${APP[t].bundle}/Contents/MacOS/`], { timeoutSec: 3, killAfterSec: 1 });
 		if (r.code === 0) return t;
 	}
-	const installed = MAC_TERMINALS.find((t) => ["/Applications", join(homedir(), "Applications"), "/System/Applications/Utilities"].some((d) => existsSync(join(d, APP[t].bundle))));
-	return installed ?? "terminal";
+	return MAC_TERMINALS.find(isInstalled) ?? "terminal";
 }
 
 // AppleScript per terminal. Each takes its values as `argv` (no quoting of our own) and is told the app by its bundle
@@ -220,8 +245,10 @@ export class MacUi implements UiAdapter {
 		return `macos-${this.cfg.terminal}`;
 	}
 
+	/** The installed ones. */
 	terminalChoices(): Array<{ id: string; name: string }> {
-		return MAC_TERMINALS.map((t) => ({ id: t, name: APP[t].name === "Terminal" ? "Terminal.app" : APP[t].name }));
+		const installed = this.cfg.installed ?? isInstalled;
+		return MAC_TERMINALS.filter(installed).map((t) => ({ id: t, name: APP[t].name === "Terminal" ? "Terminal.app" : APP[t].name }));
 	}
 
 	/** "" = automatic: pickTerminal (DECK_TERMINAL, else the first running, else the first installed). */
@@ -239,7 +266,8 @@ export class MacUi implements UiAdapter {
 		const n = randomUUID();
 		const launcher = join(this.dir, `${n}.sh`);
 		const pidFile = join(this.dir, `${n}.pid`);
-		writeFileSync(launcher, ["#!/bin/sh", 'rm -f "$0"', `echo $$ > ${shq(pidFile)}`, 'cd "$HOME" 2>/dev/null || cd /', `exec ${argv.map(shq).join(" ")}`, ""].join("\n"), { mode: 0o700 });
+		const lines = ["#!/bin/sh", 'rm -f "$0"', `echo $$ > ${shq(pidFile)}`, `export PATH=${shq(process.env.PATH ?? "/usr/bin:/bin")}`, 'cd "$HOME" 2>/dev/null || cd /', `exec ${argv.map(shq).join(" ")}`, ""];
+		writeFileSync(launcher, lines.join("\n"), { mode: 0o700 });
 		let key: string;
 		try {
 			key = await this.osa(SCRIPTS[this.cfg.terminal].open, [launcher], 15);
@@ -254,7 +282,8 @@ export class MacUi implements UiAdapter {
 		if (!key) return undefined;
 		this.live.add(key);
 		const pid = await readPid(pidFile, 5000);
-		const ref = formatRef({ terminal: this.cfg.terminal, key, pid });
+		const start = pid ? (startTimeOf(pid) ?? 0) : 0;
+		const ref = formatRef({ terminal: this.cfg.terminal, key, pid: start ? pid : 0, start });
 		await this.setTitle(ref, title).catch(() => {}); // only cosmetic; the next sync tries again if it changes
 		return ref;
 	}
@@ -272,7 +301,8 @@ export class MacUi implements UiAdapter {
 	close(ref: WindowRef): void {
 		const r = this.mine(ref);
 		const close = SCRIPTS[this.cfg.terminal].close;
-		if (r.pid > 0) {
+		// Only the very process the window was opened with: same PID and start time.
+		if (r.pid > 0 && r.start > 0 && startTimeOf(r.pid) === r.start) {
 			try {
 				process.kill(r.pid, "SIGTERM");
 			} catch {
