@@ -9,7 +9,8 @@
 	.row { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 8px; margin: 8px 0; }
 	label { line-height: 1.3; }
 	small { display: block; color: #8b8b8b; font-size: 11px; }
-	input { width: 100%; box-sizing: border-box; padding: 4px 6px; background: #3d3d3d; color: #e6e6e6;
+	[hidden] { display: none !important; }
+	input, select { width: 100%; box-sizing: border-box; padding: 4px 6px; background: #3d3d3d; color: #e6e6e6;
 	        border: 1px solid #555; border-radius: 3px; font: inherit; }
 	input:invalid { border-color: #da3633; }
 	#status { min-height: 16px; margin-top: 6px; font-size: 11px; color: #8b8b8b; }
@@ -23,6 +24,10 @@
 <p style="margin:0 0 6px">These settings apply to every Agent session key.</p>
 <h4>Show sessions from</h4>
 <div id="hosts"><small>Connecting…</small></div>
+<div class="row" id="terminalRow" hidden>
+	<label for="terminal">Open sessions in<small>terminal for a key press; automatic: the one running, else the one installed</small></label>
+	<select id="terminal"></select>
+</div>
 <div class="row">
 	<label for="timeoutMinutes">Free key after (X)<small>minutes a done, failed, stopped or offline session keeps its key</small></label>
 	<input id="timeoutMinutes" type="number" min="1" max="1440" step="1">
@@ -44,7 +49,8 @@ function send(payload) {
 	ws.send(JSON.stringify({ event: "sendToPlugin", action, context: piUUID, payload }));
 }
 
-function show(settings, hosts) {
+function show(settings, hosts, terminals) {
+	showTerminals(settings.terminal ?? "", terminals);
 	for (const f of FIELDS) if (settings[f] !== undefined && document.activeElement?.id !== f) document.getElementById(f).value = settings[f];
 	if (!Array.isArray(hosts)) return;
 	// One checkbox per host the plugin offers; on change, send only that host (the plugin merges).
@@ -61,6 +67,19 @@ function show(settings, hosts) {
 	}));
 }
 
+// Shown only if the plugin offers terminals (macOS). "" = automatic.
+function showTerminals(value, terminals) {
+	const row = document.getElementById("terminalRow"), sel = document.getElementById("terminal");
+	row.hidden = !Array.isArray(terminals) || terminals.length === 0;
+	if (row.hidden) return;
+	if (sel.options.length !== terminals.length + 1) {
+		sel.replaceChildren(...[{ id: "", name: "Automatic" }, ...terminals].map((t) => new Option(t.name, t.id)));
+	}
+	if (document.activeElement !== sel) sel.value = value;
+}
+
+document.getElementById("terminal").addEventListener("change", (e) => send({ type: "set", settings: { terminal: e.target.value } }));
+
 window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent, info, actionInfo) => {
 	piUUID = uuid;
 	try { action = JSON.parse(actionInfo).action; } catch { action = undefined; }
@@ -75,7 +94,7 @@ window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent, info, actionI
 		if (msg.event !== "sendToPropertyInspector" || !msg.payload) return;
 		const p = msg.payload;
 		if (p.type === "settings") {
-			show(p.settings, p.hosts);
+			show(p.settings, p.hosts, p.terminals);
 			status(p.error ? p.error : p.saved ? "Saved" : "", !!p.error);
 		}
 	};

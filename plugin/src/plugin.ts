@@ -5,13 +5,18 @@ import { fileURLToPath } from "node:url";
 import { OpenDeckClient, parseLaunchArgs } from "./opendeck.ts";
 import { Controller, type Persisted } from "./controller.ts";
 import { SbxHost } from "./hosts/sbx.ts";
-import { LocalHost } from "./hosts/local.ts";
+import { LocalHost, localPath } from "./hosts/local.ts";
 import type { HostAdapter } from "./hosts/host.ts";
 import { ClaudeAgent } from "./agents/claude.ts";
 import { CodexAgent } from "./agents/codex.ts";
 import { Plasma6Ui } from "./ui/plasma6.ts";
+import { MacUi, pickTerminal } from "./ui/macos.ts";
+import type { UiAdapter } from "./ui/ui.ts";
 
 export const ACTION_SUFFIX = ".session";
+
+// Started from the desktop, OpenDeck may hand us a bare PATH: find sbx, tar and osascript where the user's shell would.
+process.env.PATH = localPath();
 
 const args = parseLaunchArgs(process.argv);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,7 +35,14 @@ const agents = [
 		pingMs: Number(process.env.DECK_CODEX_PING_MS) || undefined,
 	}),
 ];
-const ui = new Plasma6Ui({ konsole: process.env.DECK_KONSOLE ?? "konsole", qdbus: process.env.DECK_QDBUS ?? "qdbus6" });
+// The UI follows the platform: macOS → its terminals (chosen in the settings panel; automatic: DECK_TERMINAL, else
+// see pickTerminal), else Plasma 6. DECK_UI overrides
+// (plasma6 or macos; the end-to-end tests run plasma6 with fakes everywhere).
+const uiKind = process.env.DECK_UI ?? (process.platform === "darwin" ? "macos" : "plasma6");
+const ui: UiAdapter =
+	uiKind === "macos"
+		? new MacUi({ terminal: await pickTerminal(), osascript: process.env.DECK_OSASCRIPT ?? "osascript" })
+		: new Plasma6Ui({ konsole: process.env.DECK_KONSOLE ?? "konsole", qdbus: process.env.DECK_QDBUS ?? "qdbus6" });
 
 const client = new OpenDeckClient(args);
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
@@ -55,9 +67,15 @@ const controller = new Controller({
 	ui,
 });
 
-/** The settings panel's view: settings (hosts on/off included), and the hosts it can offer. */
+/** The settings panel's view: settings (hosts on/off included), and the hosts and terminals it can offer. */
 function toPanel(context: string, extra: { saved?: boolean; error?: string } = {}): void {
-	client.sendToPropertyInspector(actionUUID, context, { type: "settings", settings: controller.getSettings(), hosts: controller.hostChoices(), ...extra });
+	client.sendToPropertyInspector(actionUUID, context, {
+		type: "settings",
+		settings: controller.getSettings(),
+		hosts: controller.hostChoices(),
+		terminals: controller.terminalChoices(),
+		...extra,
+	});
 }
 
 let loaded = false;
@@ -99,10 +117,14 @@ client.on((e) => {
 	}
 });
 
-process.on("SIGTERM", () => {
+// OpenDeck stops us with SIGTERM or by closing the connection. Either way, stop our children first: Node doesn't when
+// it exits, and their tie to us (tiedArgv, stdin) is then only the fallback for a crash or SIGKILL.
+const shutdown = () => {
 	controller.stop();
 	process.exit(0);
-});
+};
+process.on("SIGTERM", shutdown);
+client.onClose = shutdown;
 
 await client.connect();
 client.getGlobalSettings();

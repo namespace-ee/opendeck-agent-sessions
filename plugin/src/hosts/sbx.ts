@@ -1,14 +1,22 @@
-// sbx host: Docker sandboxes. The sandbox list comes from one long-lived `sbx events`; short calls are wrapped as
-// `timeout --foreground -k 2 <t> sbx …`; the watcher and channels are long-lived `sbx exec -i <sandbox> …` whose
+// sbx host: Docker sandboxes. The sandbox list comes from one long-lived `sbx events`; short calls are time-limited
+// (`run`); the watcher and channels are long-lived `sbx exec -i <sandbox> …` whose
 // liveness the controller tracks by heartbeat.
 import { createInterface } from "node:readline";
 import { SbxLifecycle } from "../core/sbx.ts";
-import { run, runBytes, spawnProc, type Proc } from "../sys/proc.ts";
+import { run, runBytes, spawnProc, tiedArgv, type Proc } from "../sys/proc.ts";
 import type { EnvInfo, HostAdapter } from "./host.ts";
 
 /** Where the watcher's scripts live in a sandbox, relative to its $HOME. */
 export const SANDBOX_WATCHER_DIR = ".local/share/opendeck-agent-sessions/watcher";
 export const RECONNECT_MS = 5_000;
+
+/** tar of the watcher dir with its paths moved under SANDBOX_WATCHER_DIR. GNU tar renames with --transform; macOS's
+ *  bsdtar with -s, and without COPYFILE_DISABLE adds AppleDouble (._*) files and macOS-only headers. */
+export function tarWatcher(dir: string, platform = process.platform): string[] {
+	return platform === "darwin"
+		? ["env", "COPYFILE_DISABLE=1", "tar", "--no-xattrs", "-cf", "-", "-C", dir, "-s", `,^\\.,${SANDBOX_WATCHER_DIR},`, "."]
+		: ["tar", "-cf", "-", "-C", dir, `--transform=s,^\\.,${SANDBOX_WATCHER_DIR},`, "."];
+}
 
 export class SbxHost implements HostAdapter {
 	readonly id = "sbx";
@@ -32,8 +40,8 @@ export class SbxHost implements HostAdapter {
 		let lastEnd = "";
 		let last: EnvInfo[] = [];
 		const connect = () => {
-			// It never reads stdin, so unlike an exec it can't tell we died: the kernel tells it.
-			const p = spawnProc(["setpriv", "--pdeathsig", "TERM", this.sbx, "events", "--json", "sandbox.lifecycle"]);
+			// It never reads stdin, so unlike an exec it can't tell we died: tiedArgv ends it for us.
+			const p = spawnProc(tiedArgv([this.sbx, "events", "--json", "sandbox.lifecycle"]));
 			const feed = new SbxLifecycle();
 			proc = p;
 			createInterface({ input: p.stdout }).on("line", (line) => {
@@ -73,11 +81,11 @@ export class SbxHost implements HostAdapter {
 	 *  KB): `printenv HOME`, then a tar stream made here into `tar -x` there. Plain commands, no shell code in
 	 *  argv. tar replaces each file (unlink, create), so a watcher still running keeps the files it has open. */
 	async watcherDir(env: string): Promise<string> {
-		const short = { timeoutSec: 10, killAfterSec: 2, foreground: true };
+		const short = { timeoutSec: 10, killAfterSec: 2 };
 		const h = await run([this.sbx, "exec", env, "printenv", "HOME"], short);
 		const home = h.stdout.trim();
 		if (h.code !== 0 || !home.startsWith("/")) throw new Error(`sbx exec ${env} printenv HOME failed (${h.code}): ${h.stderr.trim().slice(0, 200)}`);
-		const tar = await runBytes(["tar", "-cf", "-", "-C", this.watcher, `--transform=s,^\\.,${SANDBOX_WATCHER_DIR},`, "."], short);
+		const tar = await runBytes(tarWatcher(this.watcher), short);
 		if (tar.code !== 0) throw new Error(`tar of ${this.watcher} failed (${tar.code}): ${tar.stderr.trim().slice(0, 200)}`);
 		const x = await run([this.sbx, "exec", "-i", env, "tar", "-xf", "-", "--no-same-owner", "-C", home], { ...short, input: tar.stdout });
 		if (x.code !== 0) throw new Error(`copying the watcher into ${env} failed (${x.code}): ${x.stderr.trim().slice(0, 200)}`);

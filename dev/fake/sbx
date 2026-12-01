@@ -1,13 +1,14 @@
 #!/bin/bash
 # Fake sbx for tests: one running sandbox "local";
-# `events` prints its snapshot and stays, never reading stdin (as the real one);
+# `events` prints its snapshot and stays, never reading stdin (as the real one), as a sleep named
+#   "sbx-events:$DECK_FAKE_LOG" (so a test can find its own);
 # `exec [-i] [-t] [-it] <sandbox> cmd...` runs cmd locally with the fakes (claude, codex) first on PATH.
 here=$(cd "$(dirname "$0")" && pwd)
 echo "sbx $*" | head -c 200 >> "${DECK_FAKE_LOG:-/dev/null}"; echo >> "${DECK_FAKE_LOG:-/dev/null}"
 case "$1" in
 events)
 	printf '{"action":"started","sandbox_name":"local","type":"sandbox.lifecycle"}\n{"action":"complete","type":"sync"}\n'
-	exec sleep infinity ;;
+	exec -a "sbx-events:${DECK_FAKE_LOG:-}" sleep 2147483647 ;;
 exec)
 	shift; while [[ "${1:-}" == -* ]]; do shift; done; shift
 	# DECK_FAKE_REAL_CLAUDE=1: run against the real claude (local sessions) instead of the fake one

@@ -8,7 +8,9 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 uuid=ee.namespace.agent-sessions.sdPlugin
 src="$here/../plugin/dist/$uuid"
-if [ -d "$HOME/.var/app/me.amankhanna.opendeck" ] && ! command -v opendeck >/dev/null; then
+if [ "$(uname)" = Darwin ]; then
+	dest="$HOME/Library/Application Support/opendeck/plugins"; OD=(/Applications/OpenDeck.app/Contents/MacOS/opendeck)
+elif [ -d "$HOME/.var/app/me.amankhanna.opendeck" ] && ! command -v opendeck >/dev/null; then
 	dest="$HOME/.var/app/me.amankhanna.opendeck/config/opendeck/plugins"; OD=(flatpak run me.amankhanna.opendeck)
 else
 	dest="$HOME/.config/opendeck/plugins"; OD=(opendeck)

@@ -3,11 +3,11 @@
 // Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FakeOpenDeck } from "./harness.ts";
+import { FakeOpenDeck, holders } from "./harness.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fake = resolve(here, "../../dev/fake");
@@ -41,6 +41,7 @@ before(async () => {
 		HOME: join(tmp, "home"), // no real ~/.claude, ~/.codex or ~/.local/bin/claude
 		PATH: `${fake}:${process.env.PATH}`, // the fake claude (and codex: no daemon, so down) on this computer
 		DECK_SBX: noSbx,
+		DECK_UI: "plasma6", // the Konsole UI with fakes, on every platform
 		DECK_KONSOLE: join(fake, "konsole"),
 		DECK_QDBUS: join(fake, "qdbus6"),
 		DECK_FAKE_AGENTS: agentsFile,
@@ -98,15 +99,7 @@ test("sbx turned off in the settings panel: not called any more, local keys stay
 });
 
 test("killing the plugin (SIGKILL) also ends the local watcher", async () => {
-	const fifoUsers = () => {
-		let n = 0;
-		for (const pid of readdirSync("/proc").filter((p) => /^\d+$/.test(p))) {
-			try {
-				if (readdirSync(`/proc/${pid}/fd`).some((fd) => { try { return readlinkSync(`/proc/${pid}/fd/${fd}`) === fifo; } catch { return false; } })) n++;
-			} catch { /* gone or not ours */ }
-		}
-		return n;
-	};
+	const fifoUsers = () => holders(fifo);
 	assert.ok(fifoUsers() > 0, "watcher holds the FIFO while the plugin runs");
 	od.kill9();
 	const end = Date.now() + 5000;

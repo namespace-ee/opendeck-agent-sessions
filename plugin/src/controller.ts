@@ -19,10 +19,12 @@ export interface Settings {
 	longPressMs: number;
 	/** Host id → on/off (settings panel). A host missing from it is on. */
 	hosts: Record<string, boolean>;
+	/** Terminal windows open in, if the UI offers a choice (macOS); "" = automatic. */
+	terminal: string;
 }
-export const DEFAULT_SETTINGS: Settings = { timeoutMinutes: 30, longPressMs: 600, hosts: {} };
+export const DEFAULT_SETTINGS: Settings = { timeoutMinutes: 30, longPressMs: 600, hosts: {}, terminal: "" };
 
-type NumericSetting = Exclude<keyof Settings, "hosts">;
+type NumericSetting = Exclude<keyof Settings, "hosts" | "terminal">;
 
 /** Allowed range per numeric setting (the settings panel uses the same limits). */
 export const SETTING_LIMITS: Record<NumericSetting, [number, number]> = {
@@ -30,9 +32,9 @@ export const SETTING_LIMITS: Record<NumericSetting, [number, number]> = {
 	longPressMs: [200, 3000],
 };
 
-/** Keeps known numeric keys with an integer value inside its range, and booleans for known host ids (others are
- *  dropped); returns the clean part and what was rejected. */
-export function validateSettings(input: unknown, hostIds: readonly string[]): { ok: Partial<Settings>; rejected: string[] } {
+/** Keeps known numeric keys with an integer value inside its range, booleans for known host ids (others are
+ *  dropped) and a terminal the UI offers ("" = automatic); returns the clean part and what was rejected. */
+export function validateSettings(input: unknown, hostIds: readonly string[], terminalIds: readonly string[] = []): { ok: Partial<Settings>; rejected: string[] } {
 	const ok: Partial<Settings> = {};
 	const rejected: string[] = [];
 	if (!input || typeof input !== "object") return { ok, rejected };
@@ -49,6 +51,11 @@ export function validateSettings(input: unknown, hostIds: readonly string[]): { 
 				else rejected.push(`hosts.${id} must be true or false`);
 			}
 			ok.hosts = hosts;
+			continue;
+		}
+		if (k === "terminal") {
+			if (v === "" || (typeof v === "string" && terminalIds.includes(v))) ok.terminal = v;
+			else rejected.push(`terminal must be one of: ${["automatic", ...terminalIds].join(", ")}`);
 			continue;
 		}
 		const lim = SETTING_LIMITS[k as NumericSetting];
@@ -165,7 +172,7 @@ export class Controller {
 	/** Called once global settings arrive (or with {} if there are none). */
 	load(p: Persisted): void {
 		this.windows = p.windows ?? {};
-		this.settings = this.merge(DEFAULT_SETTINGS, validateSettings(p.settings, this.hostIds()).ok);
+		this.settings = this.merge(DEFAULT_SETTINGS, validateSettings(p.settings, this.hostIds(), this.terminalIds()).ok);
 		this.slots = this.withoutDisabledHosts(p.slots ?? {}); // a disabled host's keys must never show, nor attach
 		this.ready = true;
 		this.d.log(
@@ -173,6 +180,7 @@ export class Controller {
 				`hosts ${this.d.hosts.map((h) => `${h.id}${this.isEnabled(h.id) ? "" : " (off)"}`).join(", ")}, agents ${this.d.agents.map((a) => a.id).join(", ")}, ui ${this.d.ui.id}; ` +
 				`X=${this.settings.timeoutMinutes} min, long press ${this.settings.longPressMs} ms`,
 		);
+		void this.applyTerminal();
 		this.update(); // draw the keys at once (empty or remembered sessions shown offline): don't wait for the hosts
 		if (this.watching()) this.followHosts();
 		this.timer = setInterval(() => void this.tick(), ROUND_MS);
@@ -187,6 +195,26 @@ export class Controller {
 	/** The hosts the settings panel offers to turn on and off. */
 	hostChoices(): Array<{ id: string; name: string }> {
 		return this.d.hosts.map((h) => ({ id: h.id, name: h.name }));
+	}
+
+	/** The terminals the settings panel offers (none if the UI has no choice). */
+	terminalChoices(): Array<{ id: string; name: string }> {
+		return this.d.ui.terminalChoices?.() ?? [];
+	}
+
+	private terminalIds(): string[] {
+		return this.terminalChoices().map((t) => t.id);
+	}
+
+	/** Tells the UI the terminal setting; logs the UI it ends up as. */
+	private async applyTerminal(): Promise<void> {
+		if (!this.d.ui.setTerminal) return;
+		try {
+			await this.d.ui.setTerminal(this.settings.terminal);
+			this.d.log(`ui ${this.d.ui.id}${this.settings.terminal ? "" : " (automatic)"}`);
+		} catch (err) {
+			this.d.log(`terminal ${this.settings.terminal || "automatic"} failed: ${String(err)}`);
+		}
 	}
 
 	private hostIds(): string[] {
@@ -206,10 +234,11 @@ export class Controller {
 		return Object.fromEntries(Object.entries(slots).filter(([, e]) => this.isEnabled(e.host)));
 	}
 
-	/** From the settings panel. Applies at once (timeout, long press, hosts) and saves. */
+	/** From the settings panel. Applies at once (timeout, long press, hosts, terminal) and saves. */
 	updateSettings(input: unknown): { settings: Settings; error?: string } {
-		const { ok, rejected } = validateSettings(input, this.hostIds());
+		const { ok, rejected } = validateSettings(input, this.hostIds(), this.terminalIds());
 		const wasOn = new Map(this.hostIds().map((id) => [id, this.isEnabled(id)]));
+		const terminalBefore = this.settings.terminal;
 		this.settings = this.merge(this.settings, ok);
 		if (Object.keys(ok).length) this.d.log(`settings: ${JSON.stringify(ok)}`);
 		for (const h of this.d.hosts) {
@@ -219,6 +248,7 @@ export class Controller {
 			if (!on) this.disableHost(h);
 			else if (this.ready && this.watching()) this.watchHost(h);
 		}
+		if (this.settings.terminal !== terminalBefore) void this.applyTerminal();
 		this.update(); // a shorter X frees keys now
 		this.save();
 		return { settings: this.getSettings(), error: rejected.length ? rejected.join("; ") : undefined };

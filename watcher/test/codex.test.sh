@@ -8,6 +8,7 @@ command -v node >/dev/null || { echo "codex: SKIP (no node)"; exit 0; }
 T=$(mktemp -d); OUT=$T/out; LOG=$T/codex.log
 # Only the fakes, and nothing else called codex, on PATH: removing the link uninstalls it.
 mkdir "$T/bin"; ln -s "$FAKE/codex" "$T/bin/codex"; ln -s "$FAKE/codex-daemon" "$T/bin/codex-daemon"
+ln -s "$(command -v node)" "$T/bin/node" # the fakes are node scripts; node may live outside /usr/bin (Homebrew)
 export CODEX_HOME=$T/codex DECK_FAKE_LOG=$LOG PATH="$T/bin:/usr/bin:/bin" DECK_POLL=0.1 DECK_AGENTS=codex
 SOCK=$CODEX_HOME/app-server-control/app-server-control.sock
 WP="" DP=""

@@ -47,6 +47,9 @@ export class OpenDeckClient {
 	private handlers: Handler[] = [];
 	private readonly args: LaunchArgs;
 
+	/** When OpenDeck closes the connection (it quit, or reloads the plugin). Default: exit. */
+	onClose: () => void = () => process.exit(0);
+
 	constructor(args: LaunchArgs) {
 		this.args = args;
 	}
@@ -61,7 +64,7 @@ export class OpenDeckClient {
 				resolve();
 			};
 			ws.onerror = () => reject(new Error("websocket error"));
-			ws.onclose = () => process.exit(0); // OpenDeck went away or reloaded us
+			ws.onclose = () => this.onClose(); // OpenDeck went away or reloaded us
 			ws.onmessage = (m) => {
 				let e: InboundEvent;
 				try {

@@ -21,8 +21,12 @@ wait $NP; NP=""
 hb=$(grep -c '"t":"hb"' "$OUT"); snaps=$(grep -c '"t":"snap"' "$OUT")
 echo "in 7 s of constant nudges (refresh 2 s): $hb heartbeat(s), $snaps snapshot(s)"
 [ "$hb" -ge 2 ] || { echo "heartbeat: FAIL (busy sandbox looks hung)"; exit 1; }
-# a burst of nudges at once is one read
-before=$(calls); printf '\n\n\n\n\n' > "$T/fifo"; sleep 0.6
-echo "burst of 5 nudges: $(( $(calls) - before )) read(s)"
-[ $(( $(calls) - before )) = 1 ] || { echo "heartbeat: FAIL (a burst should be one read)"; exit 1; }
+# a burst of nudges at once is one read (bash 4+; bash 3.2, macOS's /bin/bash, can't drain a burst: see env.sh)
+if [ "$(bash -c 'echo ${BASH_VERSINFO[0]}')" -ge 4 ]; then
+	before=$(calls); printf '\n\n\n\n\n' > "$T/fifo"; sleep 0.6
+	echo "burst of 5 nudges: $(( $(calls) - before )) read(s)"
+	[ $(( $(calls) - before )) = 1 ] || { echo "heartbeat: FAIL (a burst should be one read)"; exit 1; }
+else
+	echo "burst of 5 nudges: skipped (bash < 4 reads a burst line by line)"
+fi
 echo "heartbeat: pass"

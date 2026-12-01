@@ -3,7 +3,7 @@
 		"name": "Agent sessions",
 		"author": "namespace-ee",
 		"repository": "https://github.com/namespace-ee/opendeck-agent-sessions",
-		"description": "OpenDeck plugin: the coding-agent sessions (Claude Code, Codex) of your Docker sandboxes and this computer, one per key. Linux, KDE Plasma 6.",
+		"description": "OpenDeck plugin: the coding-agent sessions (Claude Code, Codex) of your Docker sandboxes and this computer, one per key. Linux (KDE Plasma 6) and macOS (Ghostty, iTerm2, Terminal.app).",
 		"flags": {
 			"ai_assisted": true
 		}

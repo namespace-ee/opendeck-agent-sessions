@@ -19,4 +19,9 @@ export interface UiAdapter {
 	setAttention(ref: WindowRef, on: boolean): Promise<void>;
 	/** Window title for a session; escaping is the terminal's business. */
 	windowTitle(label: string, name: string, state: string): string;
+	/** Terminals the settings panel offers ("" = automatic is always offered too). Absent: no choice. */
+	terminalChoices?(): Array<{ id: string; name: string }>;
+	/** Uses that terminal (one of terminalChoices, or "" = automatic) from now on. Windows opened in another
+	 *  terminal then count as closed: the next press opens one in this terminal. */
+	setTerminal?(id: string): Promise<void>;
 }

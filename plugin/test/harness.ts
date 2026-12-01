@@ -1,6 +1,7 @@
 // Fake OpenDeck: a WebSocket server that launches the built plugin the way OpenDeck does
 // (-port -pluginUUID -registerEvent -info), acts as a deck of keys, and records what the plugin sends.
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { once } from "node:events";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { AddressInfo } from "node:net";
@@ -105,6 +106,18 @@ export class FakeOpenDeck {
 	}
 
 	/** Kills the plugin the hard way (no cleanup possible), as a crash or a forced reload would. */
+	/** Closes the plugin's connection, as OpenDeck does when it quits or reloads the plugin. */
+	disconnect(): void {
+		this.ws?.close();
+	}
+
+	/** Resolves once the plugin process has exited (undefined after `ms`). */
+	async exited(ms = 5000): Promise<number | null | undefined> {
+		if (!this.proc) return undefined;
+		if (this.proc.exitCode !== null) return this.proc.exitCode;
+		return Promise.race([once(this.proc, "exit").then(([code]) => code as number | null), new Promise<undefined>((r) => setTimeout(r, ms))]);
+	}
+
 	kill9(): void {
 		this.proc?.kill("SIGKILL");
 	}
@@ -114,4 +127,64 @@ export class FakeOpenDeck {
 		if (this.proc && this.proc.exitCode === null) await Promise.race([once(this.proc, "exit"), new Promise((r) => setTimeout(r, 3000))]);
 		this.wss.close();
 	}
+}
+
+// ── processes (Linux: /proc; macOS: lsof and ps) ─────────────────────
+
+const linux = process.platform === "linux";
+
+/** Skip option for tests of Konsole windows (/proc, KWin): Linux only. */
+export const linuxOnly = linux ? false : "Konsole windows: Linux only";
+const pids = () => readdirSync("/proc").filter((p) => /^\d+$/.test(p));
+
+/** How many processes hold `file` open (e.g. a watcher's FIFO). On macOS only bash, sh and node are looked at
+ *  (who holds a watcher FIFO); lsof can't find a FIFO by its path there. */
+export function holders(file: string): number {
+	if (linux) {
+		let n = 0;
+		for (const pid of pids()) {
+			try {
+				if (readdirSync(`/proc/${pid}/fd`).some((fd) => { try { return readlinkSync(`/proc/${pid}/fd/${fd}`) === file; } catch { return false; } })) n++;
+			} catch { /* gone or not ours */ }
+		}
+		return n;
+	}
+	let real: string;
+	try {
+		real = realpathSync(file);
+	} catch {
+		return 0;
+	}
+	let out = "";
+	try {
+		out = execFileSync("lsof", ["-c", "bash", "-c", "sh", "-c", "node", "-Fpn"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+	} catch (e) {
+		out = String((e as { stdout?: unknown }).stdout ?? ""); // lsof exits 1 on any warning
+	}
+	const found = new Set<string>();
+	let pid = "";
+	for (const line of out.split("\n")) {
+		if (line.startsWith("p")) pid = line.slice(1);
+		else if (line === `n${real}`) found.add(pid);
+	}
+	return found.size;
+}
+
+/** How many processes have every one of `args` in their command line and, if given, `env` (KEY=VALUE) in their
+ *  environment. macOS shows no environment for system binaries (/bin/*): match those by argv only. */
+export function countProcs(args: string[], env?: string): number {
+	if (linux) {
+		return pids().filter((pid) => {
+			try {
+				const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+				return args.every((a) => cmd.includes(a)) && (!env || readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(env));
+			} catch { return false; }
+		}).length;
+	}
+	// -E appends the environment after the arguments; words are split on spaces, good enough for test values.
+	const out = execFileSync("ps", [...(env ? ["-E"] : []), "-axww", "-o", "command="], { encoding: "utf8" });
+	return out.split("\n").filter((l) => {
+		const words = l.split(" ");
+		return args.every((a) => words.includes(a)) && (!env || words.includes(env));
+	}).length;
 }

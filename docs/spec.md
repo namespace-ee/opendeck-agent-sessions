@@ -37,7 +37,7 @@ Out of scope: approve/deny keys, SSH, dispatching sessions from the deck, cleani
 Three kinds of adapter, each replaceable: a **host** lists environments and runs commands in them (`sbx`;
 `local`, this computer),
 an **agent** reports sessions in one environment (Claude, Codex), a **UI** shows a session's terminal
-(Plasma 6). The controller knows them only through their interfaces (`plugin/src/{hosts,agents,ui}/`).
+(Plasma 6: Konsole; macOS: Ghostty, iTerm2 or Terminal.app; see `docs/terminals.md`). The controller knows them only through their interfaces (`plugin/src/{hosts,agents,ui}/`).
 
 ```
 laptop: OpenDeck ─ plugin ─┬─ sbx events --json sandbox.lifecycle (one, long-lived)
@@ -49,7 +49,7 @@ laptop: OpenDeck ─ plugin ─┬─ sbx events --json sandbox.lifecycle (one, 
 
 - **Local host** (`hosts/local.ts`): this computer as one more environment, `local`, always running.
   Commands run directly, with `~/.local/bin`,
-  `~/.npm-global/bin`, `~/bin`, `/usr/local/bin` and Node's own directory added to `PATH`, since OpenDeck
+  `~/.npm-global/bin`, `~/bin`, `/usr/local/bin`, `/opt/homebrew/bin` and Node's own directory added to `PATH`, since OpenDeck
   started from the desktop may not have the shell's. On by default. Without
   sbx (not installed, daemon down) the local host keeps working; the sbx error is logged once.
 
