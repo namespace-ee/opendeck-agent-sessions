@@ -197,10 +197,7 @@ end run`,
 			set t to do script ("exec " & item 1 of argv) in window 1
 		end if
 		activate
-		repeat with w in windows
-			if tabs of w contains t then return id of w
-		end repeat
-		error "new window not found"
+		return id of (first window whose tabs contains t)
 	end tell
 end run`,
 		list: `if application id "com.apple.Terminal" is running then
@@ -268,17 +265,8 @@ export class MacUi implements UiAdapter {
 		const pidFile = join(this.dir, `${n}.pid`);
 		const lines = ["#!/bin/sh", 'rm -f "$0"', `echo $$ > ${shq(pidFile)}`, `export PATH=${shq(process.env.PATH ?? "/usr/bin:/bin")}`, 'cd "$HOME" 2>/dev/null || cd /', `exec ${argv.map(shq).join(" ")}`, ""];
 		writeFileSync(launcher, lines.join("\n"), { mode: 0o700 });
-		let key: string;
-		try {
-			key = await this.osa(SCRIPTS[this.cfg.terminal].open, [launcher], 15);
-		} catch (err) {
-			try {
-				unlinkSync(launcher);
-			} catch {
-				/* the terminal ran it after all */
-			}
-			throw err;
-		}
+		// The launcher stays if this fails: the window may exist and run it a moment later (it deletes itself).
+		const key = await this.osa(SCRIPTS[this.cfg.terminal].open, [launcher], 15);
 		if (!key) return undefined;
 		this.live.add(key);
 		const pid = await readPid(pidFile, 5000);
