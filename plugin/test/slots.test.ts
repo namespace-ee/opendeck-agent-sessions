@@ -73,6 +73,18 @@ test("done session keeps its key until X, then releases and does not come back",
 	assert.equal(slotOf(r5.slots, a1), null, "stays released, not re-added as new");
 });
 
+test("X = never (unlimited): a done or offline session keeps its key, a year later too", () => {
+	const never = (prev: SlotMap, sessions: Session[], now: number, online = new Set(sessions.map(originKey))) =>
+		assign({ prev, sessions, online, slotCount: 4, now, timeoutMs: Infinity });
+	const a1 = s("a", 1, "working"), a2 = s("a", 2, "working");
+	const r1 = never({}, [a1, a2], 0);
+	const r2 = never(r1.slots, [{ ...a1, state: "done" }, a2], MIN, new Set([originKey(a1)]));
+	const year = 365 * 24 * 60 * MIN;
+	const r3 = never(r2.slots, [{ ...a1, state: "done" }, a2], year, new Set([originKey(a1)]));
+	assert.equal(slotOf(r3.slots, a1), 0, "done keeps its key");
+	assert.equal(r3.slots[a1.sessionId].state, "done");
+});
+
 test("first sight: a session already done/failed/stopped gets no key, until it is live again", () => {
 	const done = s("a", 1, "done"), failed = s("a", 2, "failed"), stopped = s("a", 3, "stopped"), w = s("a", 4, "working");
 	const r1 = run({}, [done, failed, stopped, w], 0);

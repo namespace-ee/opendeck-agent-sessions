@@ -13,7 +13,7 @@ import { createInterface } from "node:readline";
 import type { UiAdapter, WindowRef } from "./ui/ui.ts";
 
 export interface Settings {
-	/** Spec: X, e.g. 30 min. A non-live session frees its key after X. */
+	/** Spec: X, e.g. 30 min. A non-live session frees its key after X. 0 = never. */
 	timeoutMinutes: number;
 	/** Not in spec (default, to confirm): hold at least this long for a long press. */
 	longPressMs: number;
@@ -28,9 +28,14 @@ type NumericSetting = Exclude<keyof Settings, "hosts" | "terminal">;
 
 /** Allowed range per numeric setting (the settings panel uses the same limits). */
 export const SETTING_LIMITS: Record<NumericSetting, [number, number]> = {
-	timeoutMinutes: [1, 1440],
+	timeoutMinutes: [0, 10080], // up to a week; 0 = never
 	longPressMs: [200, 3000],
 };
+
+/** X as a duration: 0 minutes means never (unlimited), so nothing finished ever reaches it. */
+export function timeoutMs(minutes: number): number {
+	return minutes === 0 ? Infinity : minutes * 60_000;
+}
 
 /** Keeps known numeric keys with an integer value inside its range, booleans for known host ids (others are
  *  dropped) and a terminal the UI offers ("" = automatic); returns the clean part and what was rejected. */
@@ -178,7 +183,7 @@ export class Controller {
 		this.d.log(
 			`started: ${this.keys.size} key(s) placed, ${Object.keys(this.slots).length} remembered session(s); ` +
 				`hosts ${this.d.hosts.map((h) => `${h.id}${this.isEnabled(h.id) ? "" : " (off)"}`).join(", ")}, agents ${this.d.agents.map((a) => a.id).join(", ")}, ui ${this.d.ui.id}; ` +
-				`X=${this.settings.timeoutMinutes} min, long press ${this.settings.longPressMs} ms`,
+				`X=${this.settings.timeoutMinutes ? `${this.settings.timeoutMinutes} min` : "never"}, long press ${this.settings.longPressMs} ms`,
 		);
 		void this.applyTerminal();
 		this.update(); // draw the keys at once (empty or remembered sessions shown offline): don't wait for the hosts
@@ -676,7 +681,7 @@ export class Controller {
 		r.channelExitedAt = null;
 		r.channelStopping = false;
 		r.channelReported = false;
-		const ch: Channel = agent.open(env.host, env.info.name, { retainMs: () => this.settings.timeoutMinutes * 60_000 }, {
+		const ch: Channel = agent.open(env.host, env.info.name, { retainMs: () => timeoutMs(this.settings.timeoutMinutes) }, {
 			snapshot: (sessions) => {
 				if (r.channel !== ch) return;
 				r.channelLastLineAt = this.d.now();
@@ -736,7 +741,7 @@ export class Controller {
 			}
 		}
 		const ordered = orderSlots([...this.keys.values()]);
-		const { slots } = assign({ prev: this.slots, sessions, online, slotCount: ordered.length, now, timeoutMs: this.settings.timeoutMinutes * 60_000 });
+		const { slots } = assign({ prev: this.slots, sessions, online, slotCount: ordered.length, now, timeoutMs: timeoutMs(this.settings.timeoutMinutes) });
 		const changed = JSON.stringify(slots) !== JSON.stringify(this.slots);
 		this.slots = slots;
 		for (const sid of Object.keys(this.windows)) if (!(sid in slots)) delete this.windows[sid];

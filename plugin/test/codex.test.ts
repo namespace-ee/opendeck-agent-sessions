@@ -24,6 +24,14 @@ test("passive watcher sequence: started → active → idle → unloaded after 6
 	assert.deepEqual(states(m, T0 + 62_000 + X), [], "dropped at X");
 });
 
+test("X = never (unlimited): an unloaded thread stays as done for as long as the plugin runs", () => {
+	const m = new CodexModel(() => Infinity);
+	m.upsert(thread("t1", { status: { type: "idle" } }), T0);
+	m.notify("thread/status/changed", { threadId: "t1", status: { type: "notLoaded" } }, T0 + 62_000);
+	m.notify("thread/closed", { threadId: "t1" }, T0 + 62_000);
+	assert.deepEqual(states(m, T0 + 365 * 24 * 60 * MIN), ["t1:done"]);
+});
+
 test("approval: waitingOnApproval is blocked; declined → working → done", () => {
 	const m = new CodexModel(() => X);
 	m.upsert(thread("t2", { status: { type: "active", activeFlags: [] } }), T0);

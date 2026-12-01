@@ -44,7 +44,9 @@ in before each start. It starts nothing:
 
 Each session that is working or blocked gets a key. A session that is already done, failed or stopped
 when first seen gets no key (its finish time is unknown); it gets one if it works again. A session keeps
-its key while it lives; after it has been done/failed/stopped/offline for X, the key is freed. (Codex
+its key while it lives; after it has been done/failed/stopped/offline for X, the key is freed. With X = **Never**, it keeps its
+key until `claude rm` removes the session (Codex: until the plugin restarts, since Codex itself has forgotten
+finished sessions by then). (Codex
 forgets a finished session a minute after its last window closes; the plugin keeps it for X anyway.)
 
 Key colours: blue = working, yellow = blocked (waiting for an approval or an answer), green = done,
@@ -154,7 +156,7 @@ Click any Agent session key; the panel below the deck has:
 |---|---|---|
 | Show sessions from: Docker sandboxes (sbx) | on | on/off |
 | Show sessions from: This computer | on | on/off |
-| Free key after (X), minutes | 30 | 1–1440 |
+| Free key after (X) | 30 minutes | 5 minutes to 1 week, or Never |
 | Long press after, ms | 600 | 200–3000 |
 
 Turning a source off frees its sessions' keys at once and stops following it (for sbx: no `sbx` call at
