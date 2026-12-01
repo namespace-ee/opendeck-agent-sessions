@@ -2,12 +2,12 @@
 // Run `npm run build` first (npm test does).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync, readlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, openSync, closeSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FakeOpenDeck } from "./harness.ts";
+import { FakeOpenDeck, countProcs, holders, linuxOnly } from "./harness.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fake = resolve(here, "../../dev/fake");
@@ -97,7 +97,7 @@ test("short press opens one attach window for that session", async () => {
 	assert.match(launch, /^konsole \d+ --separate --workdir \S+\/home -p tabtitle=local • task bbbb2222 • blocked -e \S+\/sbx exec -it local claude attach bbbb2222$/);
 });
 
-test("second short press focuses that window through a one-shot KWin script", async () => {
+test("second short press focuses that window through a one-shot KWin script", { skip: linuxOnly }, async () => {
 	const pid = Number(/^konsole (\d+)/.exec(logLines().find((l) => l.startsWith("konsole "))!)![1]);
 	od.keyDown("k01");
 	od.keyUp("k01");
@@ -110,7 +110,7 @@ test("second short press focuses that window through a one-shot KWin script", as
 	assert.equal(logLines().filter((l) => l.startsWith("konsole ")).length, 1, "no second window");
 });
 
-test("long press replaces the window with a fresh attach", async () => {
+test("long press replaces the window with a fresh attach", { skip: linuxOnly }, async () => {
 	const first = Number(/^konsole (\d+)/.exec(logLines().find((l) => l.startsWith("konsole "))!)![1]);
 	od.keyDown("k01");
 	await new Promise((r) => setTimeout(r, 800));
@@ -120,7 +120,7 @@ test("long press replaces the window with a fresh attach", async () => {
 	assert.throws(() => process.kill(first, 0), "old window closed");
 });
 
-test("slot map and windows are persisted in global settings", async () => {
+test("slot map and windows are persisted in global settings", { skip: linuxOnly }, async () => {
 	await od.waitFor(() => !!(od.globalSettings.slots as object | undefined) && Object.keys(od.globalSettings.windows ?? {}).length === 1, 5000, "persist");
 	const slots = od.globalSettings.slots as Record<string, { slot: number }>;
 	assert.equal(slots["aaaa1111-uuid"].slot, 0);
@@ -128,7 +128,7 @@ test("slot map and windows are persisted in global settings", async () => {
 	assert.equal(slots["cccc3333-uuid"].slot, 2);
 });
 
-test("open window follows its session: title on every change, taskbar attention only while blocked", async () => {
+test("open window follows its session: title on every change, taskbar attention only while blocked", { skip: linuxOnly }, async () => {
 	const pid = Number(/^konsole (\d+)/.exec(logLines().filter((l) => l.startsWith("konsole ")).at(-1)!)![1]);
 	const titleCalls = () => logLines().filter((l) => l.startsWith(`qdbus6 org.kde.konsole-${pid} /Sessions/1`));
 	const kwinScript = () => readFileSync(`${log}.kwin.js`, "utf8");
@@ -232,21 +232,9 @@ test("settings panel: shows current settings, saves a change, rejects out-of-ran
 
 test("killing the plugin (SIGKILL) also ends its watcher and its sbx events, so nothing is left behind", async () => {
 	// processes holding the watcher's FIFO open = live watchers
-	const fifoUsers = () => {
-		let n = 0;
-		for (const pid of readdirSync("/proc").filter((p) => /^\d+$/.test(p))) {
-			try {
-				if (readdirSync(`/proc/${pid}/fd`).some((fd) => { try { return readlinkSync(`/proc/${pid}/fd/${fd}`) === fifo; } catch { return false; } })) n++;
-			} catch { /* gone or not ours */ }
-		}
-		return n;
-	};
-	// the fake `sbx events` (a `sleep infinity` with this test's environment)
-	const streams = () => readdirSync("/proc").filter((pid) => {
-		try {
-			return readFileSync(`/proc/${pid}/cmdline`, "utf8") === "sleep\0infinity\0" && readFileSync(`/proc/${pid}/environ`, "utf8").includes(`DECK_FAKE_LOG=${log}\0`);
-		} catch { return false; }
-	}).length;
+	const fifoUsers = () => holders(fifo);
+	// the fake `sbx events` (a sleep named after this test's log)
+	const streams = () => countProcs([`sbx-events:${log}`]);
 	assert.ok(fifoUsers() > 0, "watcher holds the FIFO while the plugin runs");
 	assert.equal(streams(), 1, "one sbx events while the plugin runs");
 	od.kill9();

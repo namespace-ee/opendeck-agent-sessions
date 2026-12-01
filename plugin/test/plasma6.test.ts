@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Plasma6Ui, formatRef, parseRef, startTimeOf } from "../src/ui/plasma6.ts";
+import { linuxOnly } from "./harness.ts";
 
 const fakeKonsole = join(dirname(fileURLToPath(import.meta.url)), "../../dev/fake/konsole");
 
@@ -24,14 +25,14 @@ test("handles parse and format; old pid-only handles are not accepted", () => {
 	assert.equal(parseRef(undefined), undefined);
 });
 
-test("startTimeOf reads field 22 of /proc/<pid>/stat; undefined for no such process", () => {
+test("startTimeOf reads field 22 of /proc/<pid>/stat; undefined for no such process", { skip: linuxOnly }, () => {
 	const t = startTimeOf(process.pid);
 	assert.ok(Number.isInteger(t) && t! > 0);
 	assert.equal(startTimeOf(process.pid), t, "stable");
 	assert.equal(startTimeOf(2 ** 22 + 1), undefined);
 });
 
-test("a handle whose PID now runs another Konsole is closed: not open, not focused, not killed", async () => {
+test("a handle whose PID now runs another Konsole is closed: not open, not focused, not killed", { skip: linuxOnly }, async () => {
 	const ui = new Plasma6Ui({ konsole: fakeKonsole, qdbus: "false" });
 	const ref = (await ui.open("t", ["true"]))!;
 	const real = parseRef(ref)!;

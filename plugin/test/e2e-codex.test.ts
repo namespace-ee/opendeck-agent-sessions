@@ -4,11 +4,11 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FakeOpenDeck } from "./harness.ts";
+import { FakeOpenDeck, countProcs } from "./harness.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fake = resolve(here, "../../dev/fake");
@@ -29,14 +29,7 @@ const setThreads = (status: object | null) =>
 
 /** Fake proxies started by this suite (other suites run the same fake with another threads file). */
 function ourProxies(): number {
-	let n = 0;
-	for (const pid of readdirSync("/proc").filter((p) => /^\d+$/.test(p))) {
-		try {
-			const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8");
-			if (cmd.includes("app-server\0proxy") && readFileSync(`/proc/${pid}/environ`, "utf8").includes(`DECK_FAKE_CODEX_THREADS=${threadsFile}`)) n++;
-		} catch { /* gone or not ours */ }
-	}
-	return n;
+	return countProcs(["app-server", "proxy"], `DECK_FAKE_CODEX_THREADS=${threadsFile}`);
 }
 
 let od: FakeOpenDeck;
