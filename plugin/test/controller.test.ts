@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough, Writable } from "node:stream";
-import { Controller, validateSettings, type Deps, type Persisted } from "../src/controller.ts";
+import { Controller, timeoutMs, validateSettings, type Deps, type Persisted } from "../src/controller.ts";
 import type { AgentAdapter, ChannelSink } from "../src/agents/agent.ts";
 import type { HostAdapter } from "../src/hosts/host.ts";
 import type { UiAdapter } from "../src/ui/ui.ts";
@@ -476,6 +476,15 @@ test("validateSettings: host toggles are booleans for known hosts; unknown ids d
 	assert.deepEqual(validateSettings({ hosts: { sbx: "no" } }, ["sbx"]).rejected, ["hosts.sbx must be true or false"]);
 	assert.deepEqual(validateSettings({ hosts: [true] }, ["sbx"]).rejected, ["hosts must map host ids to true/false"]);
 	assert.deepEqual(validateSettings({ timeoutMinutes: 5 }, ["sbx"]), { ok: { timeoutMinutes: 5 }, rejected: [] });
+});
+
+test("X: 0 minutes is never (unlimited), up to a week otherwise", () => {
+	assert.equal(timeoutMs(0), Infinity);
+	assert.equal(timeoutMs(30), 30 * 60_000);
+	assert.deepEqual(validateSettings({ timeoutMinutes: 0 }, []), { ok: { timeoutMinutes: 0 }, rejected: [] });
+	assert.deepEqual(validateSettings({ timeoutMinutes: 10080 }, []), { ok: { timeoutMinutes: 10080 }, rejected: [] });
+	assert.deepEqual(validateSettings({ timeoutMinutes: 10081 }, []).rejected, ["timeoutMinutes must be 0–10080"]);
+	assert.deepEqual(validateSettings({ timeoutMinutes: -1 }, []).rejected, ["timeoutMinutes must be 0–10080"]);
 });
 
 test("validateSettings: terminal is automatic (\"\") or one the UI offers", () => {

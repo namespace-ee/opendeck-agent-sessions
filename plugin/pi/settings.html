@@ -29,8 +29,8 @@
 	<select id="terminal"></select>
 </div>
 <div class="row">
-	<label for="timeoutMinutes">Free key after (X)<small>minutes a done, failed, stopped or offline session keeps its key</small></label>
-	<input id="timeoutMinutes" type="number" min="1" max="1440" step="1">
+	<label for="timeoutMinutes">Free key after (X)<small>how long a done, failed, stopped or offline session keeps its key</small></label>
+	<select id="timeoutMinutes"></select>
 </div>
 <div class="row">
 	<label for="longPressMs">Long press after<small>milliseconds held</small></label>
@@ -41,7 +41,9 @@
 // Stream Deck / OpenAction property inspector. The host calls connectElgatoStreamDeckSocket().
 // Settings are plugin-wide: they go to the plugin with sendToPlugin, which validates, applies and saves
 // them, and answers with the settings in effect (sendToPropertyInspector).
-const FIELDS = ["timeoutMinutes", "longPressMs"];
+const FIELDS = ["longPressMs"];
+// Free key after (X): presets in minutes; 0 = never. A saved value that isn't one of them is shown as its own entry.
+const TIMEOUTS = [5, 15, 30, 60, 120, 240, 480, 1440, 10080, 0];
 let ws, piUUID, action;
 const status = (text, err) => { const s = document.getElementById("status"); s.textContent = text; s.className = err ? "err" : ""; };
 
@@ -51,6 +53,7 @@ function send(payload) {
 
 function show(settings, hosts, terminals) {
 	showTerminals(settings.terminal ?? "", terminals);
+	if (settings.timeoutMinutes !== undefined) showTimeout(settings.timeoutMinutes);
 	for (const f of FIELDS) if (settings[f] !== undefined && document.activeElement?.id !== f) document.getElementById(f).value = settings[f];
 	if (!Array.isArray(hosts)) return;
 	// One checkbox per host the plugin offers; on change, send only that host (the plugin merges).
@@ -66,6 +69,26 @@ function show(settings, hosts, terminals) {
 		return row;
 	}));
 }
+
+function timeoutLabel(m) {
+	if (m === 0) return "Never";
+	const unit = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+	if (m % 10080 === 0) return unit(m / 10080, "week");
+	if (m % 1440 === 0) return unit(m / 1440, "day");
+	if (m % 60 === 0) return unit(m / 60, "hour");
+	return unit(m, "minute");
+}
+
+function showTimeout(value) {
+	const sel = document.getElementById("timeoutMinutes");
+	const values = TIMEOUTS.includes(value) ? TIMEOUTS : [...TIMEOUTS.filter((m) => m !== 0), value].sort((a, b) => a - b).concat(0);
+	if ([...sel.options].map((o) => Number(o.value)).join() !== values.join()) {
+		sel.replaceChildren(...values.map((m) => new Option(timeoutLabel(m), String(m))));
+	}
+	if (document.activeElement !== sel) sel.value = String(value);
+}
+
+document.getElementById("timeoutMinutes").addEventListener("change", (e) => send({ type: "set", settings: { timeoutMinutes: Number(e.target.value) } }));
 
 // Shown only if the plugin offers terminals (macOS). "" = automatic.
 function showTerminals(value, terminals) {
