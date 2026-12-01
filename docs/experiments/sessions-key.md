@@ -59,6 +59,8 @@ Short press: put the hidden sessions on free session keys, in this order:
 - **A recalled session that isn't live** starts X again from the press, so with X = 30 minutes it clears again
   after 30 minutes. With X = Never it stays.
 - **Placement:** sessions fill free keys in the usual order (row by row), the way new sessions do.
+- **Feedback:** after a press that placed sessions, the key shows a green check and "N placed" for 1.5 s,
+  then its usual state. A press with nothing to place changes nothing.
 - **No free keys:** nothing happens. Paging through more sessions than keys is for later.
 
 Long press: nothing for now. It is kept free for paging.

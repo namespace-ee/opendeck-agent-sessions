@@ -84,3 +84,14 @@ export function renderOverview(o: Overview): string {
 	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><g font-family="sans-serif" text-anchor="middle">${parts.join("")}</g></svg>`;
 	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
+
+/** The Sessions key right after a press that placed sessions: a green check and "N placed". */
+export function renderPlaced(n: number): string {
+	const green = "#3fb950";
+	const svg =
+		`<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">` +
+		`<rect width="144" height="144" rx="16" fill="#0d1117"/>` +
+		`<path d="M44 70l18 18 38-40" fill="none" stroke="${green}" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>` +
+		`<text x="72" y="126" font-family="sans-serif" text-anchor="middle" font-size="20" font-weight="700" fill="${green}">${n} placed</text></svg>`;
+	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}

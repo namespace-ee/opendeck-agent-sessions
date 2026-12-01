@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assign, orderSlots, overview, recall, swapSlots, type SlotMap } from "../src/core/slots.ts";
-import { renderOverview } from "../src/render.ts";
+import { renderOverview, renderPlaced } from "../src/render.ts";
 import { originKey, type Session, type SessionState } from "../src/core/types.ts";
 
 const MIN = 60_000;
@@ -246,4 +246,10 @@ test("renderOverview (E3): lit with +N when a press has work; quiet and saying w
 	assert.match(svg(renderOverview({ ...o, hidden: 0, place: 0 })), />all on keys</);
 	assert.match(svg(renderOverview({ total: 0, blocked: 0, working: 0, finished: 0, offline: 0, hidden: 0, place: 0, alert: false })), />no sessions</);
 	assert.match(svg(renderOverview({ ...o, total: 1, hidden: 1, place: 1 })), />1 session</, "singular");
+});
+
+test("renderPlaced: a green check and how many were placed", () => {
+	const svg = Buffer.from(renderPlaced(5).split(",")[1], "base64").toString();
+	assert.match(svg, />5 placed</);
+	assert.match(svg, /stroke="#3fb950"/);
 });

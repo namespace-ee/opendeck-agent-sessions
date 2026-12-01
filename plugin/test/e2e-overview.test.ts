@@ -53,9 +53,10 @@ test("finished at first sight: no key; the Sessions key counts 3 and offers +2",
 test("a short press puts them on the free keys, newest first; nothing left to offer", async () => {
 	od.pressOverview("ov");
 	await od.waitFor(() => od.label("k01") === "done" && od.label("k02") === "done", 3000, "recalled");
+	await od.waitFor(() => />2 placed</.test(od.svg("ov")), 1000, "check: 2 placed");
 	assert.match(od.svg("k01"), /cccc3333/, "started last, placed first");
 	assert.match(od.svg("k02"), /bbbb2222/);
 	assert.equal(od.label("k00"), "working", "the live key untouched");
-	await od.waitFor(() => />all on keys</.test(od.svg("ov")), 3000, "quiet: nothing more to place");
+	await od.waitFor(() => />all on keys</.test(od.svg("ov")), 3000, "then quiet: nothing more to place");
 	assert.match(od.stderr, /recalled 2 session\(s\) onto free keys/);
 });

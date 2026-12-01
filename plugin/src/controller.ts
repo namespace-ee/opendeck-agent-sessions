@@ -4,7 +4,7 @@
 // While any of our keys is visible, hosts are followed and running environments watched; with none, nothing runs.
 import { assign, orderSlots, overview, recall, swapSlots, type SlotMap } from "./core/slots.ts";
 import { originKey, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
-import { renderKey, renderOverview, type KeyView } from "./render.ts";
+import { renderKey, renderOverview, renderPlaced, type KeyView } from "./render.ts";
 import type { EnvInfo, HostAdapter } from "./hosts/host.ts";
 import type { AgentAdapter, Channel } from "./agents/agent.ts";
 import { parseWatcherLine, type AgentState } from "./core/watcher.ts";
@@ -135,6 +135,8 @@ const RESTART_BACKOFF_MS = 5_000;
 /** A channel that keeps failing (its daemon answers, its proxy doesn't) is retried at most this rarely. */
 const CHANNEL_BACKOFF_MAX_MS = 5 * 60_000;
 const channelBackoffMs = (r: AgentRun): number => Math.min(RESTART_BACKOFF_MS * 2 ** Math.max(0, r.channelFailures - 1), CHANNEL_BACKOFF_MAX_MS);
+/** How long a Sessions key shows "N placed" after a press. */
+const PLACED_FLASH_MS = 1500;
 const ROUND_MS = 30_000;
 
 export class Controller {
@@ -346,6 +348,8 @@ export class Controller {
 	}
 
 	private overviewDownAt = new Map<string, number>();
+	/** After a recall that placed sessions: Sessions keys show "N placed" until `until`. */
+	private placedFlash: { n: number; until: number } | undefined;
 
 	overviewKeyDown(context: string): void {
 		this.overviewDownAt.set(context, this.d.now());
@@ -365,6 +369,8 @@ export class Controller {
 		this.d.log(placed ? `recalled ${placed} session(s) onto free keys` : "recall: nothing to place");
 		if (!placed) return;
 		this.slots = slots;
+		this.placedFlash = { n: placed, until: this.d.now() + PLACED_FLASH_MS };
+		setTimeout(() => this.update(), PLACED_FLASH_MS).unref?.();
 		this.update();
 		this.save();
 	}
@@ -804,7 +810,8 @@ export class Controller {
 			}
 		});
 		if (this.overviewKeys.size) {
-			const img = renderOverview(overview(slots, ordered.length));
+			const flash = this.placedFlash && now < this.placedFlash.until ? this.placedFlash : undefined;
+			const img = flash ? renderPlaced(flash.n) : renderOverview(overview(slots, ordered.length));
 			for (const context of this.overviewKeys) {
 				if (this.drawn.get(context) === img) continue;
 				this.drawn.set(context, img);
