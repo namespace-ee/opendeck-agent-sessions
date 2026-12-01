@@ -57,25 +57,30 @@ export function renderKey(v: KeyView): string {
 	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
 
-/** The Sessions key (experiment): all sessions, counts per state in the session keys' colours, and "+N ▸" for what
- *  a press would place. A yellow border while a blocked session has no key. */
+/** The Sessions key (experiment, design E3 in docs/experiments/sessions-key.md): lit when a press has work to do,
+ *  quiet when it hasn't.
+ *  - Something to place: a solid blue key (yellow while a blocked session is hidden), "+N" large, the total above
+ *    and the hidden count below.
+ *  - Nothing to place: a dark key in grey that says why: all on keys, deck full (with the hidden count), or no
+ *    sessions. A blocked session hidden on a full deck keeps a yellow border: it still needs you. */
 export function renderOverview(o: Overview): string {
-	const parts: string[] = [`<rect width="144" height="144" rx="16" fill="#161b22"/>`];
-	if (o.alert) parts.push(`<rect x="4" y="4" width="136" height="136" rx="13" fill="none" stroke="${STYLE.blocked.bg}" stroke-width="8"/>`);
-	parts.push(`<text x="72" y="64" font-size="50" font-weight="700" fill="#e6edf3">${o.total}</text>`);
-	const chips = (
-		[
-			[o.blocked, STYLE.blocked.bg],
-			[o.working, STYLE.working.bg],
-			[o.finished, STYLE.done.bg],
-			[o.offline, STYLE.offline.fg],
-		] as const
-	).filter(([n]) => n > 0);
-	if (chips.length) {
-		const spans = chips.map(([n, colour]) => `<tspan fill="${colour}" font-size="30" dy="2">●</tspan><tspan fill="#e6edf3" dy="-2">${n}</tspan>`).join("<tspan> </tspan>");
-		parts.push(`<text x="72" y="100" font-size="22" font-weight="600">${spans}</text>`);
+	const text = (y: number, size: number, weight: number, fill: string, s: string | number) =>
+		`<text x="72" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}">${s}</text>`;
+	const sessions = (n: number) => `${n} session${n === 1 ? "" : "s"}`;
+	const parts: string[] = [];
+	if (o.place > 0) {
+		const bg = o.alert ? STYLE.blocked.bg : STYLE.working.bg;
+		const fg = o.alert ? STYLE.blocked.fg : "#ffffff";
+		parts.push(`<rect width="144" height="144" rx="16" fill="${bg}"/>`);
+		parts.push(text(32, 18, 600, fg, sessions(o.total)), text(90, 60, 800, fg, `+${o.place}`), text(124, 18, 600, fg, `of ${o.hidden} hidden`));
+	} else {
+		const dim = "#8b949e";
+		parts.push(`<rect width="144" height="144" rx="16" fill="#0d1117"/>`);
+		if (o.alert) parts.push(`<rect x="4" y="4" width="136" height="136" rx="13" fill="none" stroke="${STYLE.blocked.bg}" stroke-width="8"/>`);
+		if (o.total === 0) parts.push(text(84, 20, 600, dim, "no sessions"));
+		else if (o.hidden > 0) parts.push(text(70, 46, 700, dim, o.total), text(100, 18, 600, dim, "deck full"), text(124, 18, 600, dim, `${o.hidden} hidden`));
+		else parts.push(text(78, 50, 700, dim, o.total), text(112, 18, 600, dim, "all on keys"));
 	}
-	if (o.place > 0) parts.push(`<text x="72" y="130" font-size="22" font-weight="700" fill="#58a6ff">+${o.place} ▸</text>`);
 	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><g font-family="sans-serif" text-anchor="middle">${parts.join("")}</g></svg>`;
 	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }

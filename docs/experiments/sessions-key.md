@@ -21,24 +21,28 @@ hidden ones back on free keys.
 
 ## What the key shows
 
+Design E3, "lit when there's work" (picked from eight variations drawn on a design canvas):
+
 ```
-┌──────────────┐
-│      14      │  all sessions the deck knows
-│  ●2  ●3  ●9  │  per state: blocked (yellow), working (blue), finished (green); zero counts left out
-│     +5 ▸     │  what a press would do: put 5 hidden sessions on free keys
-└──────────────┘
+ something to place          nothing to place
+┌──────────────┐            ┌──────────────┐
+│ 14 sessions  │            │      14      │   grey on a dark key
+│     +5       │  solid     │  deck full   │   (or "all on keys",
+│ of 9 hidden  │  blue      │   9 hidden   │    or "no sessions")
+└──────────────┘            └──────────────┘
 ```
 
+- **Something to place:** a solid blue key with "+N" large: how many hidden sessions a press would place (the
+  smaller of the hidden sessions and the free session keys). Above it the total, below it the hidden count.
+  **Yellow** instead of blue while a blocked session is hidden.
+- **Nothing to place:** a dark, quiet key in grey that says why: "all on keys", "deck full" with the hidden
+  count, or "no sessions". A blocked session hidden on a full deck still gets a yellow border: a press can't
+  help, but it needs you.
 - **All sessions** are every session the plugin tracks, with a key or without: those listed by the agents it
   follows now, and remembered ones whose environment is offline (a stopped sandbox).
-- **The per-state counts** use the session keys' colours. Failed and stopped count with finished, and offline
-  ones count separately in grey if there are any.
-- **"+N ▸"** is how many sessions a press would place: the smaller of the hidden sessions and the free session
-  keys. With nothing to place, the line is left out.
-- **A yellow border** when a blocked session has no key: something waits for you and can't be seen.
 
 The image is drawn by the plugin like the session keys (144×144 SVG, `render.ts`) and redrawn whenever the
-counts change.
+counts change. Secondary text is 18 px on the 144 px image, so it still reads on a 72 px key.
 
 ## What a press does
 

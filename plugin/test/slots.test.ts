@@ -228,15 +228,22 @@ test("overview: all sessions, per state, hidden, what a press would place, and t
 	assert.equal(overview(hiddenBlocked, 2).alert, true);
 });
 
-test("renderOverview: total, per-state counts, +N only when a press would place some, yellow border on alert", () => {
+test("renderOverview (E3): lit with +N when a press has work; quiet and saying why when it hasn't", () => {
 	const svg = (img: string) => Buffer.from(img.split(",")[1], "base64").toString();
-	const o = { total: 14, blocked: 2, working: 3, finished: 9, offline: 0, hidden: 7, place: 5, alert: true };
-	const a = svg(renderOverview(o));
-	assert.match(a, />14</);
-	assert.match(a, /●<\/tspan><tspan fill="#e6edf3" dy="-2">2</);
-	assert.match(a, /\+5 ▸/);
-	assert.match(a, /stroke="#d29922"/);
-	const b = svg(renderOverview({ ...o, place: 0, alert: false }));
-	assert.doesNotMatch(b, /▸/);
-	assert.doesNotMatch(b, /stroke="#d29922"/);
+	const o = { total: 14, blocked: 0, working: 3, finished: 9, offline: 2, hidden: 9, place: 5, alert: false };
+	const lit = svg(renderOverview(o));
+	assert.match(lit, /fill="#1f6feb"/, "blue key");
+	assert.match(lit, />\+5</);
+	assert.match(lit, />14 sessions</);
+	assert.match(lit, />of 9 hidden</);
+	assert.match(svg(renderOverview({ ...o, blocked: 1, alert: true })), /fill="#d29922"/, "yellow while a blocked one is hidden");
+	const full = svg(renderOverview({ ...o, place: 0 }));
+	assert.match(full, /fill="#0d1117"/, "dark: a press does nothing");
+	assert.match(full, />deck full</);
+	assert.match(full, />9 hidden</);
+	assert.doesNotMatch(full, /\+\d/);
+	assert.match(svg(renderOverview({ ...o, place: 0, alert: true })), /stroke="#d29922"/, "full deck, blocked hidden: yellow border");
+	assert.match(svg(renderOverview({ ...o, hidden: 0, place: 0 })), />all on keys</);
+	assert.match(svg(renderOverview({ total: 0, blocked: 0, working: 0, finished: 0, offline: 0, hidden: 0, place: 0, alert: false })), />no sessions</);
+	assert.match(svg(renderOverview({ ...o, total: 1, hidden: 1, place: 1 })), />1 session</, "singular");
 });
