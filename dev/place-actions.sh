@@ -4,8 +4,8 @@
 # Run while OpenDeck is STOPPED; it would overwrite the file otherwise.
 set -eu
 DEV=${DECK_ID:-vd-mk2}; N=${DECK_KEYS:-15}
-UUID=dev.opendeck-agent-sessions.sdPlugin
-ACTION=dev.opendeck-agent-sessions.session
+UUID=ee.namespace.agent-sessions.sdPlugin
+ACTION=ee.namespace.agent-sessions.session
 P=~/.config/opendeck/profiles/$DEV/Default.json
 pgrep -x opendeck >/dev/null && { echo "stop OpenDeck first" >&2; exit 1; }
 mkdir -p "$(dirname "$P")"

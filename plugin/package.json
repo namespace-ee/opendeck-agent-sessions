@@ -9,7 +9,8 @@
   "scripts": {
     "test": "node build.mjs >/dev/null && node --import tsx --test 'test/**/*.test.ts'",
     "typecheck": "tsc --noEmit",
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "package": "node package.mjs"
   },
   "devDependencies": {
     "@types/node": "^22",
@@ -17,6 +18,7 @@
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^5.8",
-    "ws": "^8.23.0"
+    "ws": "^8.23.0",
+    "yazl": "3.3.1"
   }
 }

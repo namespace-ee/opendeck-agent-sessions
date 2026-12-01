@@ -6,7 +6,7 @@
 # A copy, not a symlink: OpenDeck 2.14.2 runs a symlinked plugin but can't show its icons.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-uuid=dev.opendeck-agent-sessions.sdPlugin
+uuid=ee.namespace.agent-sessions.sdPlugin
 src="$here/../plugin/dist/$uuid"
 if [ -d "$HOME/.var/app/me.amankhanna.opendeck" ] && ! command -v opendeck >/dev/null; then
 	dest="$HOME/.var/app/me.amankhanna.opendeck/config/opendeck/plugins"; OD=(flatpak run me.amankhanna.opendeck)

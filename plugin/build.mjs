@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const PLUGIN_ID = process.env.DECK_PLUGIN_ID ?? "dev.opendeck-agent-sessions";
+const MANIFEST_ID = "ee.namespace.agent-sessions";
+export const PLUGIN_ID = process.env.DECK_PLUGIN_ID ?? MANIFEST_ID;
 const out = join(here, "dist", `${PLUGIN_ID}.sdPlugin`);
 
 rmSync(out, { recursive: true, force: true });
@@ -19,7 +20,7 @@ await build({
 	target: "node20",
 	logLevel: "warning",
 });
-writeFileSync(join(out, "manifest.json"), readFileSync(join(here, "manifest.json"), "utf8").replaceAll("__PLUGIN_ID__", PLUGIN_ID));
+writeFileSync(join(out, "manifest.json"), readFileSync(join(here, "manifest.json"), "utf8").replaceAll(`"${MANIFEST_ID}.`, `"${PLUGIN_ID}.`));
 mkdirSync(join(out, "watcher"));
 for (const f of ["env.sh", "claude.sh", "codex.sh", "claude-notify.cjs"]) cpSync(join(here, "../watcher", f), join(out, "watcher", f));
 cpSync(join(here, "icons"), join(out, "icons"), { recursive: true });

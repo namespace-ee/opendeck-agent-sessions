@@ -1,8 +1,8 @@
 {
 	"Name": "Agent sessions",
-	"Author": "opendeck-agent-sessions",
+	"Author": "namespace-ee",
 	"Version": "0.1.0",
-	"Description": "Shows the coding-agent sessions of your Docker sandboxes, one per key.",
+	"Description": "Shows the coding-agent sessions (Claude Code, Codex) of your Docker sandboxes and this computer, one per key. Linux, KDE Plasma 6.",
 	"Icon": "icons/plugin",
 	"Category": "Agents",
 	"CategoryIcon": "icons/plugin",
@@ -12,7 +12,7 @@
 	"Software": { "MinimumVersion": "6.0" },
 	"Actions": [
 		{
-			"UUID": "__PLUGIN_ID__.session",
+			"UUID": "ee.namespace.agent-sessions.session",
 			"Name": "Agent session",
 			"Tooltip": "One key of the session block. Place several; they fill row by row.",
 			"Icon": "icons/action",
