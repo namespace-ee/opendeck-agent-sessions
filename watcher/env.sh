@@ -16,6 +16,13 @@ set -u
 REFRESH="${DECK_REFRESH:-180}"
 POLL="${DECK_POLL:-2}"
 DEBOUNCE="${DECK_DEBOUNCE:-0.1}"
+DRAIN=0.01 # how long the rest of a burst may take to arrive
+# macOS's /bin/bash is 3.2: read -t takes whole seconds only (and -t 0 never reads). There, poll in whole seconds
+# and handle a burst's lines one round each (Claude's notifier already sends a burst as one line).
+if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+	POLL=${POLL%%.*}; [ "${POLL:-0}" -ge 1 ] || POLL=1
+	DRAIN=""
+fi
 AGENTS="${DECK_AGENTS:-}"
 DECK_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 for a in $AGENTS; do . "$DECK_DIR/$a.sh"; done
@@ -99,7 +106,7 @@ while :; do
 	if read -r -t "$POLL" -u 3 line; then
 		handle "$line"
 		sleep "$DEBOUNCE" # gather the rest of a burst (a Claude claim writes 3 files)
-		while read -r -t 0.01 -u 3 line; do handle "$line"; done
+		while [ -n "$DRAIN" ] && read -r -t "$DRAIN" -u 3 line; do handle "$line"; done
 	fi
 	probe_all "$force"
 	tick_all
