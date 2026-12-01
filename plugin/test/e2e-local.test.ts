@@ -41,6 +41,7 @@ before(async () => {
 		HOME: join(tmp, "home"), // no real ~/.claude, ~/.codex or ~/.local/bin/claude
 		PATH: `${fake}:${process.env.PATH}`, // the fake claude (and codex: no daemon, so down) on this computer
 		DECK_SBX: noSbx,
+		DECK_UI: "plasma6", // the Konsole UI with fakes, on every platform
 		DECK_KONSOLE: join(fake, "konsole"),
 		DECK_QDBUS: join(fake, "qdbus6"),
 		DECK_FAKE_AGENTS: agentsFile,

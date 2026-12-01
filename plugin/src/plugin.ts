@@ -10,10 +10,12 @@ import type { HostAdapter } from "./hosts/host.ts";
 import { ClaudeAgent } from "./agents/claude.ts";
 import { CodexAgent } from "./agents/codex.ts";
 import { Plasma6Ui } from "./ui/plasma6.ts";
+import { MacUi, pickTerminal } from "./ui/macos.ts";
+import type { UiAdapter } from "./ui/ui.ts";
 
 export const ACTION_SUFFIX = ".session";
 
-// Started from the desktop, OpenDeck may hand us a bare PATH: find sbx and tar where the user's shell would.
+// Started from the desktop, OpenDeck may hand us a bare PATH: find sbx, tar and osascript where the user's shell would.
 process.env.PATH = localPath();
 
 const args = parseLaunchArgs(process.argv);
@@ -33,7 +35,13 @@ const agents = [
 		pingMs: Number(process.env.DECK_CODEX_PING_MS) || undefined,
 	}),
 ];
-const ui = new Plasma6Ui({ konsole: process.env.DECK_KONSOLE ?? "konsole", qdbus: process.env.DECK_QDBUS ?? "qdbus6" });
+// The UI follows the platform: macOS → its terminals (DECK_TERMINAL picks one), else Plasma 6. DECK_UI overrides
+// (plasma6 or macos; the end-to-end tests run plasma6 with fakes everywhere).
+const uiKind = process.env.DECK_UI ?? (process.platform === "darwin" ? "macos" : "plasma6");
+const ui: UiAdapter =
+	uiKind === "macos"
+		? new MacUi({ terminal: await pickTerminal(), osascript: process.env.DECK_OSASCRIPT ?? "osascript" })
+		: new Plasma6Ui({ konsole: process.env.DECK_KONSOLE ?? "konsole", qdbus: process.env.DECK_QDBUS ?? "qdbus6" });
 
 const client = new OpenDeckClient(args);
 let persistTimer: ReturnType<typeof setTimeout> | undefined;

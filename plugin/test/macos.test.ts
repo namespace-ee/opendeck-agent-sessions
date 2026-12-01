@@ -1,0 +1,100 @@
+// macOS UI against a fake osascript (dev/fake/osascript) that runs each window's launcher as a process: runs anywhere.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { MAC_TERMINALS, MacUi, formatRef, parseRef, pickTerminal, shq } from "../src/ui/macos.ts";
+
+const fakeOsa = join(dirname(fileURLToPath(import.meta.url)), "../../dev/fake/osascript");
+
+function setup(terminal: (typeof MAC_TERMINALS)[number] = "ghostty") {
+	const t = mkdtempSync(join(tmpdir(), "deck-mac-"));
+	process.env.DECK_FAKE_OSA = join(t, "windows");
+	process.env.DECK_FAKE_LOG = join(t, "log");
+	const ui = new MacUi({ terminal, osascript: fakeOsa, dir: join(t, "launch") });
+	const log = () => (existsSync(join(t, "log")) ? readFileSync(join(t, "log"), "utf8").trim().split("\n") : []);
+	return { t, ui, log };
+}
+
+async function until(cond: () => boolean | Promise<boolean>, ms = 3000): Promise<void> {
+	const end = Date.now() + ms;
+	while (!(await cond())) {
+		if (Date.now() > end) throw new Error("timed out");
+		await new Promise((r) => setTimeout(r, 20));
+	}
+}
+
+const alive = (pid: number) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+test("handles parse and format; another UI's handle is not one", () => {
+	assert.deepEqual(parseRef("ghostty:20C76D9E-6CFB-4CBB-A06B-589EFC4E5AA0:123"), { terminal: "ghostty", key: "20C76D9E-6CFB-4CBB-A06B-589EFC4E5AA0", pid: 123 });
+	assert.equal(formatRef({ terminal: "terminal", key: "16464", pid: 0 }), "terminal:16464:0");
+	assert.equal(parseRef("konsole:123:456"), undefined);
+	assert.equal(parseRef(undefined), undefined);
+});
+
+test("shq quotes anything for sh", () => {
+	assert.equal(shq("plain"), "'plain'");
+	assert.equal(shq("it's"), `'it'\\''s'`);
+});
+
+test("open runs argv in the window through a launcher: arguments intact, launcher gone, PID is argv's", async () => {
+	const { t, ui, log } = setup();
+	const out = join(t, "out");
+	const ref = (await ui.open("local • task • blocked", ["sh", "-c", 'printf "%s|%s" "$1" "$PWD" > "$2"; exec sleep 60', "x", "it's a  \"test\" $HOME", out]))!;
+	const r = parseRef(ref)!;
+	assert.ok(r && r.pid > 0, `handle carries the PID: ${ref}`);
+	await until(() => existsSync(out) && readFileSync(out, "utf8").includes("|"));
+	assert.equal(readFileSync(out, "utf8"), `it's a  "test" $HOME|${process.env.HOME}`, "argument as given, run in the home directory");
+	assert.deepEqual(readdirSync(join(t, "launch")), [], "launcher and PID file removed");
+	assert.equal(ui.isOpen(ref), true);
+	assert.ok(log().some((l) => l === `osascript title ${r.key} local • task • blocked`), "titled at once");
+	ui.close(ref);
+});
+
+test("refresh follows the terminal: a window whose process ended is closed", async () => {
+	const { ui } = setup();
+	const ref = (await ui.open("t", ["sleep", "60"]))!;
+	await ui.refresh();
+	assert.equal(ui.isOpen(ref), true);
+	process.kill(parseRef(ref)!.pid, "SIGTERM");
+	await until(async () => (await ui.refresh(), !ui.isOpen(ref)));
+	await assert.rejects(ui.focus(ref), /not an open Ghostty window/);
+});
+
+test("focus and title go to that window; a handle for another terminal is not open", async () => {
+	const { ui, log } = setup("iterm");
+	const ref = (await ui.open("t", ["sleep", "60"]))!;
+	const key = parseRef(ref)!.key;
+	await ui.focus(ref);
+	await ui.setTitle(ref, "local • task • working");
+	assert.ok(log().includes(`osascript focus ${key}`));
+	assert.ok(log().includes(`osascript title ${key} local • task • working`));
+	assert.equal(ui.isOpen(ref.replace(/^iterm:/, "ghostty:")), false);
+	ui.close(ref);
+});
+
+test("close stops the session's process; Terminal.app's window is closed after it", async () => {
+	const { ui, log } = setup("terminal");
+	const ref = (await ui.open("t", ["sleep", "60"]))!;
+	const { pid, key } = parseRef(ref)!;
+	ui.close(ref);
+	assert.equal(ui.isOpen(ref), false, "at once");
+	await until(() => !alive(pid));
+	await until(() => log().includes(`osascript close ${key}`));
+});
+
+test("pickTerminal: DECK_TERMINAL wins, a wrong one is an error", async () => {
+	assert.equal(await pickTerminal("iterm"), "iterm");
+	await assert.rejects(pickTerminal("konsole"), /DECK_TERMINAL must be one of ghostty, iterm, terminal/);
+	assert.ok(MAC_TERMINALS.includes(await pickTerminal("")));
+});

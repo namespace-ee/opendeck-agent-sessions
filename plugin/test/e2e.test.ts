@@ -45,6 +45,7 @@ before(async () => {
 		...process.env,
 		HOME: home, // the watcher runs "inside the sandbox" = locally: keep it away from the real ~/.claude
 		DECK_SBX: join(fake, "sbx"),
+		DECK_UI: "plasma6", // the Konsole UI with fakes, on every platform
 		DECK_KONSOLE: join(fake, "konsole"),
 		DECK_QDBUS: join(fake, "qdbus6"),
 		DECK_FAKE_AGENTS: agentsFile,

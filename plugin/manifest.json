@@ -2,12 +2,15 @@
 	"Name": "Agent sessions",
 	"Author": "namespace-ee",
 	"Version": "0.1.0",
-	"Description": "Shows the coding-agent sessions (Claude Code, Codex) of your Docker sandboxes and this computer, one per key. Linux, KDE Plasma 6.",
+	"Description": "Shows the coding-agent sessions (Claude Code, Codex) of your Docker sandboxes and this computer, one per key. Linux (KDE Plasma 6) and macOS (Ghostty, iTerm2, Terminal.app).",
 	"Icon": "icons/plugin",
 	"Category": "Agents",
 	"CategoryIcon": "icons/plugin",
 	"CodePath": "bin/plugin.mjs",
-	"OS": [{ "Platform": "linux", "MinimumVersion": "0" }],
+	"OS": [
+		{ "Platform": "linux", "MinimumVersion": "0" },
+		{ "Platform": "mac", "MinimumVersion": "10.15" }
+	],
 	"SDKVersion": 2,
 	"Software": { "MinimumVersion": "6.0" },
 	"Actions": [

@@ -1,0 +1,33 @@
+#!/bin/bash
+# Fake osascript: plays a macOS terminal for the macOS UI (src/ui/macos.ts). Tells the scripts apart by what they say
+# (open, list, title, focus, close). State in the directory $DECK_FAKE_OSA: one file per window, named by its key,
+# holding the PID of the launcher it runs. Records "osascript <kind> <args>" to $DECK_FAKE_LOG.
+d=${DECK_FAKE_OSA:?}
+mkdir -p "$d"
+[ "$1" = -e ] || { echo "fake osascript: want -e <script> [args]" >&2; exit 2; }
+script=$2
+shift 2
+case "$script" in
+*"new window"* | *"create window"* | *"do script"*) kind=open ;;
+*"id of every"* | *"set end of ids"*) kind=list ;;
+*set_surface_title* | *"set name of s"* | *"custom title"*) kind=title ;;
+*"focus terminal"* | *"select w"* | *"set index"*) kind=focus ;;
+*"close window"*) kind=close ;;
+*) echo "fake osascript: unknown script" >&2; exit 2 ;;
+esac
+echo "osascript $kind $*" >> "${DECK_FAKE_LOG:-/dev/null}"
+case $kind in
+open)
+	key=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+	"$1" </dev/null >/dev/null 2>&1 &
+	echo $! > "$d/$key"
+	echo "$key" ;;
+list)
+	for f in "$d"/*; do
+		[ -f "$f" ] || continue
+		if kill -0 "$(cat "$f")" 2>/dev/null; then basename "$f"; else rm -f "$f"; fi
+	done ;;
+focus | title)
+	[ -f "$d/$1" ] || { echo "no such window" >&2; exit 1; } ;;
+close) rm -f "$d/$1" ;;
+esac
