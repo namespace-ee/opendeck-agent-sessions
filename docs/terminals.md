@@ -10,7 +10,7 @@ session's state changes, and on a long press replaces it. That is the job of a *
 | `macos.ts` | macOS | Ghostty (1.3+), iTerm2, Terminal.app | AppleScript through `osascript` |
 
 `plugin.ts` picks the adapter by platform (`DECK_UI=plasma6|macos` overrides). An adapter that offers several
-terminals lists them in `terminalChoices()`; the settings panel then shows the **Open sessions in** dropdown and
+terminals lists the installed ones in `terminalChoices()`; the settings panel then shows the **Open sessions in** dropdown and
 the controller calls `setTerminal(id)` with the user's choice (`""` = automatic).
 
 ## What a UI adapter must do
@@ -57,8 +57,10 @@ If the terminal has an AppleScript dictionary (look for an `.sdef` in its app bu
    position. iTerm2's `repeat with w in windows` refers to "window 1" and so on, and selecting a window reorders
    them, so its `focus` selects the window last.
 
-The launcher is why `open` takes a plain path. It saves the PID that `close` stops, starts the session in the home
-directory, and saves each terminal from shell-quoting the command its own way (Terminal.app even types it into the
+The launcher is why `open` takes a plain path. It saves the PID that `close` stops (with its start time, so a
+reused PID is never stopped), sets the plugin's PATH (a terminal started from the Dock has a bare one, without
+`/opt/homebrew/bin`), starts the session in the home directory, and saves each terminal from shell-quoting the
+command its own way (Terminal.app even types it into the
 user's shell, which may be fish).
 
 ## A terminal without AppleScript
