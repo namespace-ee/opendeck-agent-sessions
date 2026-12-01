@@ -23,6 +23,15 @@
 			"PropertyInspectorPath": "pi/settings.html",
 			"SupportedInMultiActions": false,
 			"States": [{ "Image": "icons/action" }]
+		},
+		{
+			"UUID": "ee.namespace.agent-sessions.overview",
+			"Name": "Sessions",
+			"Tooltip": "Counts your sessions; a press puts the ones without a key back on free Agent session keys.",
+			"Icon": "icons/overview",
+			"Controllers": ["Keypad"],
+			"SupportedInMultiActions": false,
+			"States": [{ "Image": "icons/overview" }]
 		}
 	]
 }

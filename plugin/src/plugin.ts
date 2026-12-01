@@ -14,6 +14,8 @@ import { MacUi, pickTerminal } from "./ui/macos.ts";
 import type { UiAdapter } from "./ui/ui.ts";
 
 export const ACTION_SUFFIX = ".session";
+/** The Sessions key (experiment, docs/experiments/sessions-key.md). */
+export const OVERVIEW_SUFFIX = ".overview";
 
 // Started from the desktop, OpenDeck may hand us a bare PATH: find sbx, tar and osascript where the user's shell would.
 process.env.PATH = localPath();
@@ -22,6 +24,7 @@ const args = parseLaunchArgs(process.argv);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pluginId = args.pluginUUID.replace(/\.sdPlugin$/, "");
 const actionUUID = pluginId + ACTION_SUFFIX;
+const overviewUUID = pluginId + OVERVIEW_SUFFIX;
 
 // Composition root: one UI, the hosts, the agents. Each is replaceable on its own.
 // Each can be turned off in the settings panel.
@@ -85,6 +88,13 @@ client.on((e) => {
 			loaded = true;
 			controller.load((e.payload?.settings ?? {}) as Persisted);
 		}
+		return;
+	}
+	if (e.action === overviewUUID && e.context) {
+		if (e.event === "willAppear") controller.overviewAppeared(e.context);
+		else if (e.event === "willDisappear") controller.overviewDisappeared(e.context);
+		else if (e.event === "keyDown") controller.overviewKeyDown(e.context);
+		else if (e.event === "keyUp") controller.overviewKeyUp(e.context);
 		return;
 	}
 	if (e.action !== actionUUID || !e.context) return;
