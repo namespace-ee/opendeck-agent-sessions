@@ -1,5 +1,5 @@
 // Process helpers shared by the UI and host adapters. Knows nothing about agents, hosts or windows.
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 
 export interface RunResult {
@@ -54,14 +54,25 @@ export interface Proc {
 	stop(): void;
 }
 
-/** argv wrapped so the child ends when we do, even if we are SIGKILLed: a shell keeps our stdin pipe and kills the
- *  child when it reads EOF there (or on SIGTERM). For programs that never read stdin, so can't tell we died
- *  themselves. Portable replacement for Linux's `setpriv --pdeathsig`. The child's exit code is the shell's.
- *  After the child exits by itself the shell is gone too, and EOF follows: then nothing is killed (its PID may
- *  already be someone else's). */
-export function tiedArgv(argv: string[]): string[] {
+/** argv wrapped so the child ends when we do, even if we are SIGKILLed. For programs that never read stdin, so can't
+ *  tell we died themselves. The child's exit code is the wrapper's.
+ *  - Linux with setpriv (util-linux): `setpriv --pdeathsig TERM`, which replaces itself with the program, so the
+ *    kernel's parent-death signal sits on the program itself.
+ *  - Elsewhere (macOS): a shell keeps our stdin pipe and kills the child when it reads EOF there (or on SIGTERM).
+ *    After the child exits by itself the shell is gone too, and EOF follows: then nothing is killed (its PID may
+ *    already be someone else's). */
+export function tiedArgv(argv: string[], setpriv = hasSetpriv()): string[] {
+	if (setpriv) return ["setpriv", "--pdeathsig", "TERM", ...argv];
 	const script = 'exec 3<&0; "$@" </dev/null & c=$!; trap \'kill $c 2>/dev/null\' TERM; { cat >/dev/null; kill -0 $$ 2>/dev/null && kill $c 2>/dev/null; } <&3 & wait $c';
 	return ["/bin/sh", "-c", script, "sh", ...argv];
+}
+
+let setprivFound: boolean | undefined;
+
+/** Linux with setpriv on PATH; checked once. */
+export function hasSetpriv(): boolean {
+	setprivFound ??= process.platform === "linux" && spawnSync("setpriv", ["--version"], { stdio: "ignore" }).status === 0;
+	return setprivFound;
 }
 
 export function spawnProc(argv: string[]): Proc {

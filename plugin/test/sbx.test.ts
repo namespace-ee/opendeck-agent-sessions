@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SbxHost } from "../src/hosts/sbx.ts";
+import { tiedArgv } from "../src/sys/proc.ts";
 import type { EnvInfo } from "../src/hosts/host.ts";
 
 test("a stream that ends (daemon restart) leaves every sandbox unknown until the next snapshot", async () => {
@@ -18,4 +19,10 @@ test("a stream that ends (daemon restart) leaves every sandbox unknown until the
 	stop();
 	assert.deepEqual(lists, [[{ name: "deck", status: "running" }], [{ name: "deck", status: "unknown" }]]);
 	assert.deepEqual(logs, ["sbx events ended (0), reconnecting every 5 s"]);
+});
+
+test("tiedArgv: setpriv where it exists (Linux), else the stdin lifeline shell", () => {
+	assert.deepEqual(tiedArgv(["sbx", "events"], true), ["setpriv", "--pdeathsig", "TERM", "sbx", "events"]);
+	const sh = tiedArgv(["sbx", "events"], false);
+	assert.deepEqual([sh[0], sh[1], ...sh.slice(3)], ["/bin/sh", "-c", "sh", "sbx", "events"]);
 });
