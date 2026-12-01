@@ -67,9 +67,11 @@ child processes of the plugin; they end with it.
 
 The same plugin runs on macOS; only the windows differ. A short press opens the session in a new window of
 **Ghostty** (1.3+, which added AppleScript), **iTerm2** or **Terminal.app**, a second press brings that window to
-the front, a long press replaces it. The plugin picks the first of these that is running when it starts, else the
-first installed; to choose, set `DECK_TERMINAL=ghostty|iterm|terminal` in OpenDeck's environment
-(`launchctl setenv DECK_TERMINAL iterm`, then restart OpenDeck). The log names the choice: `ui macos-<terminal>`.
+the front, a long press replaces it. Choose the terminal in the settings panel (**Open sessions in**). On
+**Automatic** (the default) it is `DECK_TERMINAL` if set in OpenDeck's environment (`launchctl setenv DECK_TERMINAL
+iterm`, then restart OpenDeck), else the first of these that is running, else the first installed. The log names
+the one in use: `ui macos-<terminal>`. After a change, windows already open in the old terminal stay open but the
+deck no longer tracks them: the next press opens the session in the new terminal.
 
 - **First press:** macOS asks whether OpenDeck may control the terminal (System Settings → Privacy & Security →
   Automation). Allow it; until then presses do nothing and the log says `osascript failed`.

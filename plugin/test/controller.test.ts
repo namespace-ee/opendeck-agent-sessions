@@ -18,7 +18,8 @@ interface FakeChannel { agent: string; env: string; sink: ChannelSink; alive: bo
 const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
 
 /** Agents: "claude" is a line agent, "codex" a stream agent (as the real ones). */
-function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: number; watcherRefreshMs?: number; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean; quietFollow?: boolean } = {}) {
+function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: number; watcherRefreshMs?: number; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean; quietFollow?: boolean; terminals?: string[] } = {}) {
+	const terminalSet: string[] = [];
 	const ids = opts.agents ?? ["claude"];
 	let now = 1_000_000;
 	type Status = "running" | "stopped" | "unknown";
@@ -91,6 +92,10 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 		setTitle: async () => {},
 		setAttention: async () => {},
 		windowTitle: (a, b, c) => `${a} • ${b} • ${c}`,
+		...(opts.terminals && {
+			terminalChoices: () => opts.terminals!.map((id) => ({ id, name: id.toUpperCase() })),
+			setTerminal: async (id: string) => void terminalSet.push(id),
+		}),
 	};
 	const deps: Deps = {
 		now: () => now,
@@ -112,7 +117,7 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 		else say({ t: "snap", agent: agentId, sessions: [session(id, state)] });
 	};
 	return {
-		c, started, startedOn, stopped, watchers, channels, opened, say, agents, snap,
+		c, started, startedOn, stopped, watchers, channels, opened, say, agents, snap, terminalSet,
 		holdDir: () => { let open!: () => void; dirGate = new Promise<void>((res) => (open = res)); return () => { dirGate = undefined; open(); }; },
 		followed: () => [...feeds.keys()],
 		persisted: () => persisted,
@@ -471,6 +476,40 @@ test("validateSettings: host toggles are booleans for known hosts; unknown ids d
 	assert.deepEqual(validateSettings({ hosts: { sbx: "no" } }, ["sbx"]).rejected, ["hosts.sbx must be true or false"]);
 	assert.deepEqual(validateSettings({ hosts: [true] }, ["sbx"]).rejected, ["hosts must map host ids to true/false"]);
 	assert.deepEqual(validateSettings({ timeoutMinutes: 5 }, ["sbx"]), { ok: { timeoutMinutes: 5 }, rejected: [] });
+});
+
+test("validateSettings: terminal is automatic (\"\") or one the UI offers", () => {
+	assert.deepEqual(validateSettings({ terminal: "iterm" }, [], ["ghostty", "iterm"]), { ok: { terminal: "iterm" }, rejected: [] });
+	assert.deepEqual(validateSettings({ terminal: "" }, []), { ok: { terminal: "" }, rejected: [] });
+	assert.deepEqual(validateSettings({ terminal: "konsole" }, [], ["ghostty"]).rejected, ["terminal must be one of: automatic, ghostty"]);
+	assert.deepEqual(validateSettings({ terminal: 3 }, []).rejected, ["terminal must be one of: automatic"]);
+});
+
+test("terminal: the UI is told the saved one at load and a new one at once; an unknown saved one falls back to automatic", async () => {
+	const r = setup("running", { terminals: ["ghostty", "iterm"] });
+	r.c.load({ settings: { terminal: "iterm" } });
+	assert.deepEqual(r.c.terminalChoices(), [{ id: "ghostty", name: "GHOSTTY" }, { id: "iterm", name: "ITERM" }]);
+	assert.equal(r.c.getSettings().terminal, "iterm");
+	assert.deepEqual(r.terminalSet, ["iterm"]);
+	r.c.updateSettings({ terminal: "ghostty" });
+	r.c.updateSettings({ timeoutMinutes: 5 }); // no terminal change: not told again
+	assert.deepEqual(r.terminalSet, ["iterm", "ghostty"]);
+	assert.equal(r.persisted().settings?.terminal, "ghostty");
+	r.c.stop();
+
+	const s = setup("running", { terminals: ["ghostty"] });
+	s.c.load({ settings: { terminal: "gone" } });
+	assert.equal(s.c.getSettings().terminal, "");
+	assert.deepEqual(s.terminalSet, [""]);
+	s.c.stop();
+});
+
+test("no terminal choice (Linux UI): none offered, nothing to tell", () => {
+	const r = setup("running");
+	r.c.load({});
+	assert.deepEqual(r.c.terminalChoices(), []);
+	assert.deepEqual(r.c.updateSettings({ terminal: "iterm" }).error, "terminal must be one of: automatic");
+	r.c.stop();
 });
 
 test("turning one host off leaves the others on; every host shows on or off explicitly", () => {

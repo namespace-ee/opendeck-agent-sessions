@@ -93,6 +93,21 @@ test("close stops the session's process; Terminal.app's window is closed after i
 	await until(() => log().includes(`osascript close ${key}`));
 });
 
+test("terminal choice: offered by name; switching makes the other terminal's windows closed and opens in the new one", async () => {
+	const { ui, log } = setup("ghostty");
+	assert.deepEqual(ui.terminalChoices(), [{ id: "ghostty", name: "Ghostty" }, { id: "iterm", name: "iTerm2" }, { id: "terminal", name: "Terminal.app" }]);
+	const ref = (await ui.open("t", ["sleep", "60"]))!;
+	await ui.setTerminal("iterm");
+	assert.equal(ui.id, "macos-iterm");
+	assert.equal(ui.isOpen(ref), false, "a Ghostty window, not iTerm2's");
+	const ref2 = (await ui.open("t", ["sleep", "60"]))!;
+	assert.match(ref2, /^iterm:/);
+	assert.ok(log().some((l) => l.startsWith("osascript list")), "refreshed for the new terminal");
+	await assert.rejects(ui.setTerminal("konsole"), /no such terminal/);
+	process.kill(parseRef(ref)!.pid);
+	ui.close(ref2);
+});
+
 test("pickTerminal: DECK_TERMINAL wins, a wrong one is an error", async () => {
 	assert.equal(await pickTerminal("iterm"), "iterm");
 	await assert.rejects(pickTerminal("konsole"), /DECK_TERMINAL must be one of ghostty, iterm, terminal/);

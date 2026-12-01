@@ -35,7 +35,8 @@ const agents = [
 		pingMs: Number(process.env.DECK_CODEX_PING_MS) || undefined,
 	}),
 ];
-// The UI follows the platform: macOS → its terminals (DECK_TERMINAL picks one), else Plasma 6. DECK_UI overrides
+// The UI follows the platform: macOS → its terminals (chosen in the settings panel; automatic: DECK_TERMINAL, else
+// see pickTerminal), else Plasma 6. DECK_UI overrides
 // (plasma6 or macos; the end-to-end tests run plasma6 with fakes everywhere).
 const uiKind = process.env.DECK_UI ?? (process.platform === "darwin" ? "macos" : "plasma6");
 const ui: UiAdapter =
@@ -66,9 +67,15 @@ const controller = new Controller({
 	ui,
 });
 
-/** The settings panel's view: settings (hosts on/off included), and the hosts it can offer. */
+/** The settings panel's view: settings (hosts on/off included), and the hosts and terminals it can offer. */
 function toPanel(context: string, extra: { saved?: boolean; error?: string } = {}): void {
-	client.sendToPropertyInspector(actionUUID, context, { type: "settings", settings: controller.getSettings(), hosts: controller.hostChoices(), ...extra });
+	client.sendToPropertyInspector(actionUUID, context, {
+		type: "settings",
+		settings: controller.getSettings(),
+		hosts: controller.hostChoices(),
+		terminals: controller.terminalChoices(),
+		...extra,
+	});
 }
 
 let loaded = false;

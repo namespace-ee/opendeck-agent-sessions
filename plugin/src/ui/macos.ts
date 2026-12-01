@@ -206,16 +206,32 @@ end run`,
 };
 
 export class MacUi implements UiAdapter {
-	readonly id: string;
 	private readonly cfg: MacConfig;
 	private readonly dir: string;
 	/** Window keys that exist, as the last refresh() (or open()) saw them. */
 	private live = new Set<string>();
 
 	constructor(cfg: MacConfig) {
-		this.cfg = cfg;
-		this.id = `macos-${cfg.terminal}`;
+		this.cfg = { ...cfg };
 		this.dir = cfg.dir ?? join(tmpdir(), "opendeck-agent-sessions");
+	}
+
+	get id(): string {
+		return `macos-${this.cfg.terminal}`;
+	}
+
+	terminalChoices(): Array<{ id: string; name: string }> {
+		return MAC_TERMINALS.map((t) => ({ id: t, name: APP[t].name === "Terminal" ? "Terminal.app" : APP[t].name }));
+	}
+
+	/** "" = automatic: pickTerminal (DECK_TERMINAL, else the first running, else the first installed). */
+	async setTerminal(id: string): Promise<void> {
+		const t = id === "" ? await pickTerminal() : id;
+		if (!(MAC_TERMINALS as readonly string[]).includes(t)) throw new Error(`no such terminal: ${t}`);
+		if (t === this.cfg.terminal) return;
+		this.cfg.terminal = t as MacTerminal;
+		this.live = new Set();
+		await this.refresh().catch(() => {}); // the next round tries again
 	}
 
 	async open(title: string, argv: string[]): Promise<WindowRef | undefined> {
