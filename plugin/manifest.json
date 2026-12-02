@@ -23,6 +23,16 @@
 			"PropertyInspectorPath": "pi/settings.html",
 			"SupportedInMultiActions": false,
 			"States": [{ "Image": "icons/action" }]
+		},
+		{
+			"UUID": "ee.namespace.agent-sessions.overview",
+			"Name": "Agent overview",
+			"Tooltip": "Opens an agent's own overview (claude agents, codex agents) in one sandbox or on this computer; optionally shows how many sessions it has.",
+			"Icon": "icons/overview",
+			"Controllers": ["Keypad"],
+			"PropertyInspectorPath": "pi/settings.html",
+			"SupportedInMultiActions": false,
+			"States": [{ "Image": "icons/overview" }]
 		}
 	]
 }

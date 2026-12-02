@@ -38,6 +38,20 @@ export class FakeOpenDeck {
 		return this.pluginUUID.replace(/\.sdPlugin$/, "") + ".session";
 	}
 
+	get overviewUUID(): string {
+		return this.pluginUUID.replace(/\.sdPlugin$/, "") + ".overview";
+	}
+
+	/** Places an overview key with its own settings, as OpenDeck does with settings kept in the profile. */
+	placeOverview(context: string, settings: Record<string, unknown>, row = 3, column = 0): void {
+		this.send({ event: "willAppear", action: this.overviewUUID, context, device: "vd", payload: { settings, coordinates: { row, column }, controller: "Keypad", state: 0 } });
+	}
+
+	/** Sent to the plugin as the key's settings panel would (sendToPlugin). */
+	fromPanel(context: string, payload: Record<string, unknown>, action = this.actionUUID): void {
+		this.send({ event: "sendToPlugin", action, context, payload });
+	}
+
 	async start(): Promise<void> {
 		this.wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
 		await once(this.wss, "listening");
@@ -81,11 +95,19 @@ export class FakeOpenDeck {
 		return ctx;
 	}
 
-	keyDown(context: string): void {
-		this.send({ event: "keyDown", action: this.actionUUID, context, device: "vd", payload: { settings: {}, coordinates: { row: 0, column: 0 } } });
+	keyDown(context: string, action = this.actionUUID): void {
+		this.send({ event: "keyDown", action, context, device: "vd", payload: { settings: {}, coordinates: { row: 0, column: 0 } } });
 	}
-	keyUp(context: string): void {
-		this.send({ event: "keyUp", action: this.actionUUID, context, device: "vd", payload: { settings: {}, coordinates: { row: 0, column: 0 } } });
+	keyUp(context: string, action = this.actionUUID): void {
+		this.send({ event: "keyUp", action, context, device: "vd", payload: { settings: {}, coordinates: { row: 0, column: 0 } } });
+	}
+
+	/** Every text drawn on a key. */
+	texts(context: string): string[] {
+		const img = this.images.get(context);
+		if (!img) return [];
+		const svg = Buffer.from(img.split(",")[1], "base64").toString();
+		return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
 	}
 
 	/** The state label drawn on a key ("" for an empty key). */

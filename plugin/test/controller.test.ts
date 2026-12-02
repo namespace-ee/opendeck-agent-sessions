@@ -18,7 +18,7 @@ interface FakeChannel { agent: string; env: string; sink: ChannelSink; alive: bo
 const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
 
 /** Agents: "claude" is a line agent, "codex" a stream agent (as the real ones). */
-function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: number; watcherRefreshMs?: number; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean; quietFollow?: boolean; terminals?: string[] } = {}) {
+function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: number; watcherRefreshMs?: number; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean; quietFollow?: boolean; terminals?: string[]; windowsStay?: boolean; panelsStale?: (c: string[]) => void } = {}) {
 	const terminalSet: string[] = [];
 	const ids = opts.agents ?? ["claude"];
 	let now = 1_000_000;
@@ -34,7 +34,7 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 	const stopped: string[] = []; // "a" for a watcher, "a:codex" for a channel
 	const watchers: FakeWatcher[] = [];
 	const channels: FakeChannel[] = [];
-	const opened: Array<{ title: string; argv: string[] }> = [];
+	const opened: Array<{ title: string; argv: string[]; cwd?: string }> = [];
 	let persisted: Persisted = {};
 	const mkHost = (hid: string): HostAdapter => ({
 		id: hid,
@@ -80,15 +80,22 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 					return { stop: () => { stopped.push(`${env}:${id}`); if (!opts.slowStop) ch.exit(143); } };
 				},
 				attachArgv: (sid) => [`${id}-attach`, sid],
+				name: id.toUpperCase(),
+				overviewArgv: () => [id, "agents"],
 			}
-			: { id, kind: "line", sessions: (raw) => raw as AgentSession[], attachArgv: (sid) => [`${id}-attach`, sid] };
+			: { id, kind: "line", name: id.toUpperCase(), sessions: (raw) => raw as AgentSession[], attachArgv: (sid) => [`${id}-attach`, sid], overviewArgv: () => [id, "agents"] };
+	const openWins = new Set<string>(); // what the fake UI shows as open
+	const focused: string[] = [];
+	const closed: string[] = [];
+	const images = new Map<string, string>();
+	const keySettings = new Map<string, object>();
 	const ui: UiAdapter = {
 		id: "fui",
-		open: async (title, argv) => { opened.push({ title, argv }); return `w:${opened.length}`; },
-		isOpen: () => false,
+		open: async (title, argv, cwd) => { opened.push({ title, argv, ...(cwd !== undefined && { cwd }) }); const ref = `w:${opened.length}`; openWins.add(ref); return ref; },
+		isOpen: (ref) => !!opts.windowsStay && !!ref && openWins.has(ref),
 		refresh: async () => {},
-		close: () => {},
-		focus: async () => {},
+		close: (ref) => { closed.push(ref); openWins.delete(ref); },
+		focus: async (ref) => void focused.push(ref),
 		setTitle: async () => {},
 		setAttention: async () => {},
 		windowTitle: (a, b, c) => `${a} • ${b} • ${c}`,
@@ -99,13 +106,15 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 	};
 	const deps: Deps = {
 		now: () => now,
-		setImage: () => {},
+		setImage: (ctx, img) => void images.set(ctx, img),
+		setKeySettings: (ctx, st) => void keySettings.set(ctx, st),
 		persist: (p) => { persisted = p; },
 		log: (m) => process.env.DECK_TEST_LOG && console.log("LOG", m),
 		hosts: (opts.hosts ?? ["fh"]).map(mkHost),
 		agents: ids.map(agent),
 		watcherRefreshMs: opts.watcherRefreshMs,
 		ui,
+		panelsStale: opts.panelsStale,
 	};
 	const c = new Controller(deps);
 	/** A line from the environment watcher (readline handles it synchronously). */
@@ -117,7 +126,13 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 		else say({ t: "snap", agent: agentId, sessions: [session(id, state)] });
 	};
 	return {
-		c, started, startedOn, stopped, watchers, channels, opened, say, agents, snap, terminalSet,
+		c, started, startedOn, stopped, watchers, channels, opened, say, agents, snap, terminalSet, focused, closed, keySettings, openWins,
+		/** The texts drawn on a key. */
+		texts: (ctx: string) => {
+			const img = images.get(ctx);
+			if (!img) return [];
+			return [...Buffer.from(img.split(",")[1], "base64").toString().matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
+		},
 		holdDir: () => { let open!: () => void; dirGate = new Promise<void>((res) => (open = res)); return () => { dirGate = undefined; open(); }; },
 		followed: () => [...feeds.keys()],
 		persisted: () => persisted,
@@ -594,5 +609,215 @@ test("started with a host off: its remembered keys are dropped at once and it is
 	r.c.keyUp("k0");
 	await new Promise((res) => setImmediate(res));
 	assert.deepEqual(r.opened, [], "nothing to attach to");
+	r.c.stop();
+});
+
+// ── overview keys ─────────────────────────────────────────────────────
+
+const flush = () => new Promise((res) => setImmediate(res));
+const target = (o: object = {}) => ({ host: "fh", env: "a", agent: "claude", count: false, folder: "", ...o });
+
+test("overview key, not counted: nothing followed or watched; a press opens the agent's overview, the next focuses that window, a long press replaces it", async () => {
+	const r = setup("running", { windowsStay: true });
+	r.c.load({ settings: { longPressMs: 200 } });
+	r.c.overviewAppeared("o1", target());
+	await r.c.tick();
+	assert.deepEqual(r.followed(), [], "a key that only opens something follows nothing");
+	assert.deepEqual(r.started, []);
+	assert.deepEqual(r.texts("o1"), ["CLAUDE", "[a]"], "agent and where; no bubble");
+
+	r.c.keyDown("o1");
+	r.c.keyUp("o1");
+	await flush();
+	assert.deepEqual(r.opened, [{ title: "[a] • CLAUDE • agents", argv: ["host-exec", "a", "claude", "agents"] }]);
+	assert.deepEqual(r.persisted().overviews, { "fh/a/claude": "w:1" }, "the window is the target's, saved");
+
+	r.c.keyDown("o1");
+	r.c.keyUp("o1");
+	await flush();
+	assert.equal(r.opened.length, 1, "open: not opened again");
+	assert.deepEqual(r.focused, ["w:1"]);
+
+	r.c.keyDown("o1");
+	await new Promise((res) => setTimeout(res, 260));
+	r.c.keyUp("o1");
+	await flush();
+	assert.deepEqual(r.closed, ["w:1"], "long press closes it");
+	assert.equal(r.opened.length, 2, "and opens a fresh one");
+	assert.deepEqual(r.persisted().overviews, { "fh/a/claude": "w:2" });
+	r.c.stop();
+});
+
+test("overview key: two keys with the same target share one window; its handle outlives a restart", async () => {
+	const r = setup("running", { windowsStay: true });
+	r.c.load({});
+	r.c.overviewAppeared("o1", target());
+	r.c.overviewAppeared("o2", target());
+	r.c.keyDown("o1");
+	r.c.keyUp("o1");
+	await flush();
+	r.c.keyDown("o2");
+	r.c.keyUp("o2");
+	await flush();
+	assert.equal(r.opened.length, 1);
+	assert.deepEqual(r.focused, ["w:1"]);
+	r.c.stop();
+
+	const s = setup("running", { windowsStay: true });
+	s.openWins.add("w:7"); // still open from before the restart
+	s.c.load({ overviews: { "fh/a/claude": "w:7" } });
+	s.c.overviewAppeared("o1", target());
+	s.c.keyDown("o1");
+	s.c.keyUp("o1");
+	await flush();
+	assert.deepEqual(s.opened, [], "refocused, not reopened");
+	assert.deepEqual(s.focused, ["w:7"]);
+	s.c.stop();
+});
+
+test("overview key: a window found closed is forgotten after the UI's refresh", async () => {
+	const r = setup("running", { windowsStay: true });
+	r.c.load({});
+	r.c.overviewAppeared("o1", target());
+	r.c.keyDown("o1");
+	r.c.keyUp("o1");
+	await flush();
+	r.openWins.delete("w:1"); // the user closed it
+	await r.c.tick();
+	assert.deepEqual(r.persisted().overviews, {});
+	r.c.stop();
+});
+
+test("counted overview key: follows only its host, watches only its environment, opens only its agent's channel; the bubble counts; gone, all stops", async () => {
+	const r = setup("running", { agents: ["claude", "codex"], hosts: ["fh", "gh"] });
+	r.c.load({});
+	r.c.overviewAppeared("o1", target({ count: true }));
+	await r.c.tick();
+	assert.deepEqual(r.followed(), ["fh"]);
+	assert.deepEqual(r.startedOn, ["fh"], "its environment's watcher, nobody else's");
+	r.agents({ claude: "up", codex: "up" });
+	assert.equal(r.channels.length, 0, "Codex isn't counted: no channel");
+	assert.deepEqual(r.texts("o1"), ["CLAUDE", "[a]"], "no bubble before the first report");
+	r.say({ t: "snap", agent: "claude", sessions: [session("s1", "done"), session("s2", "blocked")] });
+	assert.deepEqual(r.texts("o1"), ["CLAUDE", "[a]", "2"]);
+
+	r.c.overviewAppeared("o2", target({ agent: "codex", count: true }));
+	await r.c.tick();
+	assert.equal(r.channels.length, 1, "a counted Codex key opens its channel");
+	r.channels[0].sink.snapshot([session("x1", "working")]);
+	assert.deepEqual(r.texts("o2"), ["CODEX", "[a]", "1"]);
+
+	r.c.overviewDisappeared("o2");
+	assert.ok(r.stopped.includes("a:codex"), "its channel closes");
+	assert.ok(!r.stopped.includes("a"), "the watcher stays for the other key");
+	r.c.overviewDisappeared("o1");
+	assert.ok(r.stopped.includes("a"), "nothing counted: watcher stopped");
+	assert.deepEqual(r.followed(), [], "and its host let go of");
+	r.c.stop();
+});
+
+test("counted overview key: a stopped sandbox is never woken for a count, and the bubble goes", async () => {
+	const r = setup("running");
+	r.c.load({});
+	r.c.overviewAppeared("o1", target({ count: true }));
+	await r.c.tick();
+	r.agents({ claude: "up" });
+	r.snap("working");
+	assert.deepEqual(r.texts("o1"), ["CLAUDE", "[a]", "1"]);
+	r.setStatus("stopped");
+	r.watchers[0].exit(137);
+	await r.c.tick();
+	assert.equal(r.started.length, 1, "no new watcher in a stopped sandbox");
+	assert.deepEqual(r.texts("o1"), ["CLAUDE", "[a]"], "count unknown: no bubble");
+	r.c.keyDown("o1");
+	r.c.keyUp("o1");
+	await flush();
+	assert.deepEqual(r.opened.map((o) => o.argv), [["host-exec", "a", "claude", "agents"]], "a press still opens it (the wrapper starts the sandbox)");
+	r.c.stop();
+});
+
+test("a session key next to a counted overview key watches everything again; removed, back to the counted target only", async () => {
+	const r = setup("running", { agents: ["claude", "codex"] });
+	r.c.load({});
+	r.c.overviewAppeared("o1", target({ count: true }));
+	await r.c.tick();
+	r.agents({ claude: "up", codex: "up" });
+	assert.equal(r.channels.length, 0);
+	r.c.keyAppeared("k0", 0, 0);
+	await r.c.tick();
+	assert.equal(r.channels.length, 1, "session keys show every agent");
+	r.c.keyDisappeared("k0");
+	assert.ok(r.stopped.includes("a:codex"), "Codex no longer wanted");
+	assert.ok(!r.stopped.includes("a"), "the counted environment stays watched");
+	r.c.stop();
+});
+
+test("overview settings from the panel: validated, stored with the key, applied at once", async () => {
+	const r = setup("running", { hosts: ["local", "fh"] });
+	r.c.load({});
+	r.c.overviewAppeared("o1", {});
+	assert.deepEqual(r.texts("o1"), ["set up", "in settings"]);
+	r.c.keyDown("o1");
+	r.c.keyUp("o1");
+	await flush();
+	assert.deepEqual(r.opened, [], "not set up: a press does nothing");
+
+	const bad = r.c.setOverview("o1", { host: "nope", agent: "gpt", env: "a b", folder: "relative", count: "yes" })!;
+	assert.match(bad.error!, /host must be/);
+	assert.match(bad.error!, /agent must be/);
+	assert.match(bad.error!, /environment/);
+	assert.match(bad.error!, /folder/);
+	assert.match(bad.error!, /count/);
+	assert.equal(r.keySettings.size, 0, "nothing valid, nothing stored");
+
+	const ok = r.c.setOverview("o1", { host: "local", env: "a", agent: "claude", folder: "/proj" })!;
+	assert.equal(ok.error, undefined);
+	assert.deepEqual(r.keySettings.get("o1"), { host: "local", env: "a", agent: "claude", count: false, folder: "/proj" });
+	r.c.keyDown("o1");
+	r.c.keyUp("o1");
+	await flush();
+	assert.deepEqual(r.opened.at(-1), { title: "[a] • CLAUDE • agents", argv: ["host-exec", "a", "claude", "agents"], cwd: "/proj" }, "opens in the key's folder");
+
+	r.c.setOverview("o1", { host: "fh" });
+	assert.equal(r.c.getOverview("o1")!.folder, "", "a folder is for this computer only");
+	assert.deepEqual(r.followed(), [], "not counted: nothing followed");
+	r.c.setOverview("o1", { count: true });
+	await r.c.tick();
+	assert.deepEqual(r.followed(), ["fh"], "counted: its host followed at once");
+	r.c.stop();
+});
+
+test("overview panel open: enabled hosts are followed for its list, and it is told when the list changes; closed, let go", async () => {
+	const stale: string[][] = [];
+	const r = setup("running", { hosts: ["fh", "gh"], panelsStale: (c) => void stale.push(c) });
+	r.c.load({ settings: { hosts: { gh: false } } });
+	r.c.overviewAppeared("o1", {});
+	r.c.overviewPanel("o1", true);
+	assert.deepEqual(r.followed(), ["fh"], "turned-off hosts stay off");
+	await r.c.tick();
+	assert.deepEqual(r.started, [], "listing watches nothing");
+	assert.deepEqual(r.c.envChoices().envs, [{ host: "fh", env: "a", label: "[a]", status: "running" }]);
+	assert.deepEqual(stale, [["o1"]], "the panel heard about the list");
+	r.setStatus("stopped");
+	assert.equal(stale.length, 2);
+	r.c.overviewPanel("o1", false);
+	assert.deepEqual(r.followed(), []);
+	r.c.stop();
+});
+
+test("a host turned off: its counted overview key loses the bubble and stops watching; a press still opens", async () => {
+	const r = setup("running");
+	r.c.load({});
+	r.c.overviewAppeared("o1", target({ count: true }));
+	await r.c.tick();
+	r.agents({ claude: "up" });
+	r.snap("working");
+	r.c.updateSettings({ hosts: { fh: false } });
+	assert.deepEqual(r.texts("o1"), ["CLAUDE", "[a]"]);
+	assert.deepEqual(r.followed(), []);
+	r.c.keyDown("o1");
+	r.c.keyUp("o1");
+	await flush();
+	assert.equal(r.opened.length, 1);
 	r.c.stop();
 });

@@ -21,7 +21,29 @@
 </style>
 </head>
 <body>
-<p style="margin:0 0 6px">These settings apply to every Agent session key.</p>
+<div id="keySection" hidden>
+	<h4 style="margin-top:0">This key</h4>
+	<div class="row">
+		<label for="target">Open in<small>sandbox or this computer; a press opens the agent's overview there</small></label>
+		<select id="target"></select>
+	</div>
+	<div class="row" id="otherRow" hidden>
+		<label for="otherEnv">Sandbox name<small>one not running yet</small></label>
+		<input id="otherEnv" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}" spellcheck="false">
+	</div>
+	<div class="row">
+		<label for="agent">Agent<small>claude agents or codex agents</small></label>
+		<select id="agent"></select>
+	</div>
+	<div class="row" id="folderRow" hidden>
+		<label for="folder">Folder<small>where the overview starts and new sessions run; empty: home (Claude then asks to trust it every time)</small></label>
+		<input id="folder" type="text" placeholder="/path/to/project" spellcheck="false">
+	</div>
+	<label class="host"><input id="count" type="checkbox">Show the number of sessions</label>
+	<small style="margin:-2px 0 6px 24px">keeps this sandbox watched while the key is visible</small>
+	<h4>Shared by every key</h4>
+</div>
+<p id="sharedNote" style="margin:0 0 6px">These settings apply to every Agent session key.</p>
 <h4>Show sessions from</h4>
 <div id="hosts"><small>Connecting…</small></div>
 <div class="row" id="terminalRow" hidden>
@@ -43,11 +65,64 @@
 // them, and answers with the settings in effect (sendToPropertyInspector).
 const FIELDS = ["timeoutMinutes", "longPressMs"];
 let ws, piUUID, action;
+// An overview key's own settings, as the plugin last confirmed them.
+let key;
+const OTHER = "\u0000other";
 const status = (text, err) => { const s = document.getElementById("status"); s.textContent = text; s.className = err ? "err" : ""; };
 
 function send(payload) {
 	ws.send(JSON.stringify({ event: "sendToPlugin", action, context: piUUID, payload }));
 }
+
+function showKey(k, choices) {
+	key = k;
+	document.getElementById("keySection").hidden = false;
+	document.getElementById("sharedNote").hidden = true;
+	// Targets: every environment the plugin's hosts report, the key's own even if not listed, and a free sandbox name.
+	const target = document.getElementById("target");
+	const opts = [];
+	if (!k.host) opts.push(new Option("Choose…", ""));
+	const hostName = (id) => choices.hosts.find((h) => h.id === id)?.name ?? id;
+	const listed = choices.envs.map((e) => ({ v: e.host + "/" + e.env, t: e.host === "local" ? hostName(e.host) : `${e.label} (${e.status})` }));
+	const cur = k.host ? k.host + "/" + k.env : "";
+	if (cur && !listed.some((o) => o.v === cur)) listed.unshift({ v: cur, t: `${k.env} (not listed)` });
+	for (const o of listed) opts.push(new Option(o.t, o.v));
+	if (choices.hosts.some((h) => h.id === "sbx")) opts.push(new Option("Other sandbox…", OTHER));
+	if (document.activeElement !== target) {
+		target.replaceChildren(...opts);
+		target.value = cur;
+	}
+	const agent = document.getElementById("agent");
+	if (document.activeElement !== agent) {
+		agent.replaceChildren(...(k.agent ? [] : [new Option("Choose…", "")]), ...choices.agents.map((a) => new Option(a.name, a.id)));
+		agent.value = k.agent;
+	}
+	document.getElementById("count").checked = !!k.count;
+	document.getElementById("folderRow").hidden = k.host !== "local";
+	const folder = document.getElementById("folder");
+	if (document.activeElement !== folder) folder.value = k.folder ?? "";
+}
+
+function setKey(part) {
+	send({ type: "setKey", key: part });
+}
+
+document.getElementById("target").addEventListener("change", (e) => {
+	const v = e.target.value;
+	document.getElementById("otherRow").hidden = v !== OTHER;
+	if (v === OTHER) return document.getElementById("otherEnv").focus();
+	if (!v) return;
+	const i = v.indexOf("/");
+	setKey({ host: v.slice(0, i), env: v.slice(i + 1) });
+});
+document.getElementById("otherEnv").addEventListener("change", (e) => {
+	if (!e.target.checkValidity() || !e.target.value) return status("letters, digits, . _ - allowed", true);
+	setKey({ host: "sbx", env: e.target.value });
+	document.getElementById("otherRow").hidden = true;
+});
+document.getElementById("agent").addEventListener("change", (e) => e.target.value && setKey({ agent: e.target.value }));
+document.getElementById("count").addEventListener("change", (e) => setKey({ count: e.target.checked }));
+document.getElementById("folder").addEventListener("change", (e) => setKey({ folder: e.target.value.trim() }));
 
 function show(settings, hosts, terminals) {
 	showTerminals(settings.terminal ?? "", terminals);
@@ -94,6 +169,7 @@ window.connectElgatoStreamDeckSocket = (port, uuid, registerEvent, info, actionI
 		if (msg.event !== "sendToPropertyInspector" || !msg.payload) return;
 		const p = msg.payload;
 		if (p.type === "settings") {
+			if (p.key && p.choices) showKey(p.key, p.choices);
 			show(p.settings, p.hosts, p.terminals);
 			status(p.error ? p.error : p.saved ? "Saved" : "", !!p.error);
 		}

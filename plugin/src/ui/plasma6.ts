@@ -6,7 +6,7 @@
 // belong to some other Konsole window. A handle therefore also carries the process's start time (field 22 of
 // /proc/<pid>/stat: set at fork, unchanged by exec), and every operation checks both before acting.
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../sys/proc.ts";
@@ -72,8 +72,9 @@ export class Plasma6Ui implements UiAdapter {
 		this.cfg = cfg;
 	}
 
-	async open(title: string, argv: string[]): Promise<WindowRef | undefined> {
-		const p = spawn(this.cfg.konsole, ["--separate", "--workdir", homedir(), "-p", `tabtitle=${title}`, "-e", ...argv], { detached: true, stdio: "ignore" });
+	async open(title: string, argv: string[], cwd?: string): Promise<WindowRef | undefined> {
+		const dir = cwd && existsSync(cwd) ? cwd : homedir();
+		const p = spawn(this.cfg.konsole, ["--separate", "--workdir", dir, "-p", `tabtitle=${title}`, "-e", ...argv], { detached: true, stdio: "ignore" });
 		p.on("error", () => {});
 		p.unref();
 		if (!p.pid) return undefined;

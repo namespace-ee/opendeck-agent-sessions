@@ -1,10 +1,12 @@
 // Glue between OpenDeck events, the pure core and the adapters. Talks to hosts, agents and the UI only
 // through their interfaces: nothing here knows sbx, Claude, Codex, Konsole or KWin. Per environment: one
 // watcher (watcher/env.sh with every agent's fragment), plus a channel per stream agent while it is up.
-// While any of our keys is visible, hosts are followed and running environments watched; with none, nothing runs.
+// While a session key is visible, hosts are followed and every running environment watched. Otherwise only what a
+// visible overview key counts is (its host, its environment, its agent); with neither, nothing runs.
 import { assign, orderSlots, swapSlots, type SlotMap } from "./core/slots.ts";
 import { originKey, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
-import { renderKey, type KeyView } from "./render.ts";
+import { isComplete, readOverview, summarize, targetKey, validateOverview, type CountView, type OverviewSettings } from "./core/overview.ts";
+import { renderKey, renderOverview, type KeyView, type OverviewView } from "./render.ts";
 import type { EnvInfo, HostAdapter } from "./hosts/host.ts";
 import type { AgentAdapter, Channel } from "./agents/agent.ts";
 import { parseWatcherLine, type AgentState } from "./core/watcher.ts";
@@ -72,17 +74,23 @@ export interface Persisted {
 	/** sessionId → window handle from the UI adapter */
 	windows?: Record<string, WindowRef>;
 	settings?: Partial<Settings>;
+	/** Overview target (host/env/agent) → its window. */
+	overviews?: Record<string, WindowRef>;
 }
 
 export interface Deps {
 	now(): number;
 	setImage(context: string, image: string): void;
+	/** Stores a key's own settings with the key (OpenDeck's setSettings). */
+	setKeySettings(context: string, settings: object): void;
 	persist(p: Persisted): void;
 	log(msg: string): void;
 	hosts: HostAdapter[];
 	agents: AgentAdapter[];
 	/** The environment watcher prints a line at least this often (default 180 s). */
 	watcherRefreshMs?: number;
+	/** These overview keys' open settings panels list environments that changed: send them the new list. */
+	panelsStale?(contexts: string[]): void;
 	ui: UiAdapter;
 }
 
@@ -139,6 +147,14 @@ const ROUND_MS = 30_000;
 
 export class Controller {
 	private keys = new Map<string, KeyPos>();
+	/** Overview keys: context → their own settings. */
+	private overviews = new Map<string, OverviewSettings>();
+	/** Overview target → its window, shared by the keys with that target. */
+	private overviewWindows: Record<string, WindowRef> = {};
+	/** Overview keys whose settings panel is open: hosts are followed so it can list their environments. */
+	private panels = new Set<string>();
+	/** What reconcile() last logged as watched. */
+	private interestNote = "";
 	private slots: SlotMap = {};
 	private windows: Record<string, WindowRef> = {};
 	/** What we last told each open window (in memory; after a restart the first update re-sends). */
@@ -172,6 +188,7 @@ export class Controller {
 	/** Called once global settings arrive (or with {} if there are none). */
 	load(p: Persisted): void {
 		this.windows = p.windows ?? {};
+		this.overviewWindows = p.overviews ?? {};
 		this.settings = this.merge(DEFAULT_SETTINGS, validateSettings(p.settings, this.hostIds(), this.terminalIds()).ok);
 		this.slots = this.withoutDisabledHosts(p.slots ?? {}); // a disabled host's keys must never show, nor attach
 		this.ready = true;
@@ -182,7 +199,7 @@ export class Controller {
 		);
 		void this.applyTerminal();
 		this.update(); // draw the keys at once (empty or remembered sessions shown offline): don't wait for the hosts
-		if (this.watching()) this.followHosts();
+		this.reconcile();
 		this.timer = setInterval(() => void this.tick(), ROUND_MS);
 		this.timer.unref?.();
 	}
@@ -246,9 +263,9 @@ export class Controller {
 			if (on === wasOn.get(h.id)) continue;
 			this.d.log(`${h.id}: turned ${on ? "on" : "off"}`);
 			if (!on) this.disableHost(h);
-			else if (this.ready && this.watching()) this.watchHost(h);
 		}
 		if (this.settings.terminal !== terminalBefore) void this.applyTerminal();
+		this.reconcile(); // a host turned on is followed again if a key wants it
 		this.update(); // a shorter X frees keys now
 		this.save();
 		return { settings: this.getSettings(), error: rejected.length ? rejected.join("; ") : undefined };
@@ -295,36 +312,142 @@ export class Controller {
 	// ── OpenDeck events ────────────────────────────────────────────────
 
 	keyAppeared(context: string, row: number, column: number): void {
-		const first = this.keys.size === 0;
 		this.keys.set(context, { context, row, column });
-		if (first && this.ready) {
-			this.d.log("a key is visible: watching");
-			this.followHosts();
-		}
+		this.appeared(context);
+	}
+
+	keyDisappeared(context: string): void {
+		if (!this.keys.delete(context)) return;
+		this.disappeared(context);
+	}
+
+	/** An overview key; `stored` is its own settings as OpenDeck keeps them. */
+	overviewAppeared(context: string, stored: unknown): void {
+		this.overviews.set(context, readOverview(stored, this.hostIds(), this.agentIds()));
+		this.appeared(context);
+	}
+
+	overviewDisappeared(context: string): void {
+		if (!this.overviews.delete(context)) return;
+		this.panels.delete(context);
+		this.disappeared(context);
+	}
+
+	private appeared(context: string): void {
 		this.drawn.delete(context);
+		this.reconcile();
 		this.update();
 		// A key dragged onto the deck kept the action icon although its image had been sent: OpenDeck can
 		// still be setting the new key up when the first setImage arrives. Send it once more shortly after.
 		setTimeout(() => {
-			if (!this.keys.has(context)) return;
+			if (!this.keys.has(context) && !this.overviews.has(context)) return;
 			this.drawn.delete(context);
 			this.update();
 		}, 500).unref?.();
 	}
 
-	keyDisappeared(context: string): void {
-		if (!this.keys.delete(context)) return;
+	private disappeared(context: string): void {
 		this.drawn.delete(context);
-		if (this.keys.size === 0 && this.ready) {
-			this.d.log("no key visible: stopping everything");
-			for (const env of this.envs.values()) this.stopEnv(env);
-			this.unfollowHosts();
-		}
+		this.reconcile();
 		this.update();
 	}
 
-	private watching(): boolean {
-		return this.keys.size > 0;
+	/** An overview key's settings, as OpenDeck sends them (didReceiveSettings: changed elsewhere, e.g. a copied key). */
+	overviewStored(context: string, stored: unknown): void {
+		if (!this.overviews.has(context)) return;
+		this.overviews.set(context, readOverview(stored, this.hostIds(), this.agentIds()));
+		this.reconcile();
+		this.update();
+	}
+
+	/** From an overview key's settings panel: applies what is valid at once and stores it with the key. */
+	setOverview(context: string, input: unknown): { settings: OverviewSettings; error?: string } | undefined {
+		const cur = this.overviews.get(context);
+		if (!cur) return undefined;
+		const { settings, rejected } = validateOverview(input, cur, this.hostIds(), this.agentIds());
+		if (JSON.stringify(settings) !== JSON.stringify(cur)) {
+			this.overviews.set(context, settings);
+			this.d.setKeySettings(context, settings);
+			this.d.log(`overview key: ${targetKey(settings)}${settings.count ? ", counted" : ""}${settings.folder ? ` in ${settings.folder}` : ""}`);
+			this.reconcile();
+			this.update();
+		}
+		return { settings, error: rejected.length ? rejected.join("; ") : undefined };
+	}
+
+	getOverview(context: string): OverviewSettings | undefined {
+		return this.overviews.get(context);
+	}
+
+	/** An overview key's settings panel opened or closed: while one is open, enabled hosts are followed for its list. */
+	overviewPanel(context: string, open: boolean): void {
+		if (open ? !this.overviews.has(context) : !this.panels.has(context)) return;
+		if (open) this.panels.add(context);
+		else this.panels.delete(context);
+		this.reconcile();
+	}
+
+	/** Environments the overview panel offers: every one the followed hosts report, with the agents. */
+	envChoices(): { hosts: Array<{ id: string; name: string; on: boolean }>; envs: Array<{ host: string; env: string; label: string; status: string }>; agents: Array<{ id: string; name: string }> } {
+		return {
+			hosts: this.d.hosts.map((h) => ({ id: h.id, name: h.name, on: this.isEnabled(h.id) })),
+			envs: [...this.envs.values()]
+				.filter((e) => this.isEnabled(e.host.id))
+				.map((e) => ({ host: e.host.id, env: e.info.name, label: e.host.label(e.info.name), status: e.info.status }))
+				.sort((a, b) => a.host.localeCompare(b.host) || a.env.localeCompare(b.env)),
+			agents: this.d.agents.map((a) => ({ id: a.id, name: a.name })),
+		};
+	}
+
+	private agentIds(): string[] {
+		return this.d.agents.map((a) => a.id);
+	}
+
+	// ── what runs: hosts followed, environments watched, channels open ──
+
+	/** Overview keys that count a target we can follow. */
+	private counted(): OverviewSettings[] {
+		return [...this.overviews.values()].filter((s) => s.count && isComplete(s) && this.hostById.has(s.host) && this.agentById.has(s.agent) && this.isEnabled(s.host));
+	}
+
+	private wantsHost(h: HostAdapter): boolean {
+		return this.isEnabled(h.id) && (this.keys.size > 0 || this.panels.size > 0 || this.counted().some((s) => s.host === h.id));
+	}
+
+	private wantsEnv(env: Env): boolean {
+		if (!this.isEnabled(env.host.id)) return false;
+		return this.keys.size > 0 || this.counted().some((s) => s.host === env.host.id && s.env === env.info.name);
+	}
+
+	private wantsAgent(env: Env, agent: string): boolean {
+		if (!this.isEnabled(env.host.id)) return false;
+		return this.keys.size > 0 || this.counted().some((s) => s.host === env.host.id && s.env === env.info.name && s.agent === agent);
+	}
+
+	/** Brings what runs in line with what the visible keys want: follows or lets go of hosts, stops watchers and
+	 *  closes channels nobody wants, and (in a round) starts what is wanted. Called whenever keys, their settings,
+	 *  open panels or hosts change; never on a timer. */
+	private reconcile(): void {
+		if (!this.ready) return;
+		const note = this.keys.size > 0 ? "all" : this.counted().map(targetKey).sort().join(", ");
+		if (note !== this.interestNote) {
+			if (note === "all") this.d.log("a key is visible: watching");
+			else if (note) this.d.log(`watching for overview counts: ${note}`);
+			else if (this.interestNote) this.d.log("no key visible: stopping everything");
+			this.interestNote = note;
+		}
+		for (const h of this.d.hosts) {
+			if (this.wantsHost(h)) this.watchHost(h);
+			else this.unfollowHost(h);
+		}
+		for (const env of this.envs.values()) {
+			if (!this.wantsEnv(env)) {
+				if (env.watcher || env.agents.some((r) => r.channel)) this.stopEnv(env);
+				continue;
+			}
+			for (const r of env.agents) if (!this.wantsAgent(env, r.agent.id)) this.closeChannel(r);
+		}
+		void this.tick();
 	}
 
 	// Presses. One key: short press on release, long press once held for longPressMs.
@@ -400,6 +523,7 @@ export class Controller {
 	}
 
 	private async shortPress(context: string): Promise<void> {
+		if (this.overviews.has(context)) return this.openOverview(context, false);
 		const hit = this.sessionAt(context);
 		if (!hit) return;
 		const [sid] = hit;
@@ -416,6 +540,7 @@ export class Controller {
 	}
 
 	private async longPress(context: string): Promise<void> {
+		if (this.overviews.has(context)) return this.openOverview(context, true);
 		const hit = this.sessionAt(context);
 		if (!hit) return;
 		const [sid] = hit;
@@ -455,6 +580,57 @@ export class Controller {
 			this.opening.delete(sid);
 		}
 		this.save();
+	}
+
+	/** Overview key: focus its target's window, or open the agent's overview there. `fresh` (long press): close that
+	 *  window first. The host's interactive wrapper starts a stopped sandbox; Codex's overview starts its daemon. A
+	 *  host turned off in the settings only stops counting: the key still opens what it is set to. */
+	private async openOverview(context: string, fresh: boolean): Promise<void> {
+		const s = this.overviews.get(context);
+		if (!s || !isComplete(s)) return;
+		const host = this.hostById.get(s.host);
+		const agent = this.agentById.get(s.agent);
+		if (!host || !agent) return this.d.log(`${targetKey(s)}: no adapter for this overview`);
+		const tk = targetKey(s);
+		if (this.opening.has(tk)) return;
+		const ref = this.overviewWindows[tk];
+		if (this.d.ui.isOpen(ref)) {
+			if (fresh) this.d.ui.close(ref);
+			else {
+				try {
+					return await this.d.ui.focus(ref);
+				} catch (err) {
+					this.d.log(`focus failed, opening a new window: ${String(err)}`);
+				}
+			}
+		}
+		this.opening.add(tk);
+		try {
+			const title = this.d.ui.windowTitle(host.label(s.env), agent.name, "agents");
+			const opened = await this.d.ui.open(title, host.interactiveArgv(s.env, agent.overviewArgv()), s.folder || undefined);
+			if (opened) this.overviewWindows[tk] = opened;
+			else {
+				delete this.overviewWindows[tk];
+				this.d.log(`${tk}: no overview window opened`);
+			}
+		} catch (err) {
+			this.d.log(`open failed: ${String(err)}`);
+			delete this.overviewWindows[tk];
+		} finally {
+			this.opening.delete(tk);
+		}
+		this.save();
+	}
+
+	/** Forgets overview windows that are gone (after the UI's refresh), so the handles don't pile up. */
+	private pruneOverviewWindows(): void {
+		let changed = false;
+		for (const [tk, ref] of Object.entries(this.overviewWindows)) {
+			if (this.opening.has(tk) || this.d.ui.isOpen(ref)) continue;
+			delete this.overviewWindows[tk];
+			changed = true;
+		}
+		if (changed) this.save();
 	}
 
 	/** Brings open windows' titles and attention in line with their sessions. */
@@ -504,7 +680,11 @@ export class Controller {
 	}
 
 	private async round(): Promise<void> {
-		await this.d.ui.refresh().catch((err) => this.d.log(`window refresh failed: ${String(err)}`));
+		const refreshed = await this.d.ui.refresh().then(
+			() => true,
+			(err) => (this.d.log(`window refresh failed: ${String(err)}`), false),
+		);
+		if (refreshed) this.pruneOverviewWindows();
 		await Promise.all([...this.envs.values()].map((e) => this.keepWatched(e)));
 		this.update();
 	}
@@ -522,21 +702,19 @@ export class Controller {
 			}
 		}
 		// Not running (stopped, unknown): start nothing (an exec would wake it), stop nothing (its execs end with it).
-		if (!this.watching() || env.info.status !== "running") return;
+		if (!this.wantsEnv(env) || env.info.status !== "running") return;
 		if (!env.watcher && (env.watcherExitedAt === null || now - env.watcherExitedAt >= RESTART_BACKOFF_MS)) await this.startWatcher(env);
 		for (const r of env.agents) this.openChannel(env, r);
 	}
 
-	private followHosts(): void {
-		for (const h of this.d.hosts) if (this.isEnabled(h.id)) this.watchHost(h);
-	}
-
 	/** Statuses go stale while unfollowed: an exec on an old "running" would wake a stopped sandbox. */
-	private unfollowHosts(): void {
-		for (const off of this.unwatch.values()) off();
-		this.unwatch.clear();
-		this.hostSummary.clear();
-		for (const env of this.envs.values()) env.info = { ...env.info, status: "unknown" };
+	private unfollowHost(host: HostAdapter): void {
+		const off = this.unwatch.get(host.id);
+		if (!off) return;
+		off();
+		this.unwatch.delete(host.id);
+		this.hostSummary.delete(host.id);
+		for (const env of this.envs.values()) if (env.host === host) env.info = { ...env.info, status: "unknown" };
 	}
 
 	private watchHost(host: HostAdapter): void {
@@ -547,7 +725,8 @@ export class Controller {
 	private onHostList(host: HostAdapter, list: EnvInfo[]): void {
 		if (!this.isEnabled(host.id)) return;
 		const summary = list.map((s) => `${s.name}=${s.status}`).join(", ") || "none";
-		if (summary !== this.hostSummary.get(host.id)) {
+		const listChanged = summary !== this.hostSummary.get(host.id);
+		if (listChanged) {
 			this.d.log(`${host.id}: ${summary}`);
 			this.hostSummary.set(host.id, summary);
 		}
@@ -575,6 +754,7 @@ export class Controller {
 		for (const [k, env] of this.envs) {
 			if (env.host === host && !seen.has(k) && !env.watcher && env.agents.every((r) => !r.channel)) this.envs.delete(k);
 		}
+		if (listChanged && this.panels.size) this.d.panelsStale?.([...this.panels]);
 		void this.tick();
 	}
 
@@ -591,7 +771,7 @@ export class Controller {
 			env.watcherExitedAt = this.d.now(); // try again after the backoff
 			return;
 		}
-		if (!this.current(env) || env.watcher || !this.watching() || env.info.status !== "running") return; // changed while it waited
+		if (!this.current(env) || env.watcher || !this.wantsEnv(env) || env.info.status !== "running") return; // changed while it waited
 		const argv = ["env", `DECK_AGENTS=${this.d.agents.map((a) => a.id).join(" ")}`, `DECK_REFRESH=${this.watcherRefreshMs / 1000}`, "bash", `${dir}/env.sh`];
 		this.d.log(`${envKey(env)}: starting watcher`);
 		const w: Watcher = { proc: env.host.spawn(env.info.name, argv), stopping: false, lastLineAt: this.d.now() };
@@ -668,7 +848,7 @@ export class Controller {
 	/** Opens a stream agent's channel if its watcher reports it up and none is open (after a backoff if one ended). */
 	private openChannel(env: Env, r: AgentRun): void {
 		const agent = r.agent;
-		if (agent.kind !== "stream" || !this.current(env) || !env.watcher || r.state !== "up" || r.channel) return;
+		if (agent.kind !== "stream" || !this.current(env) || !env.watcher || r.state !== "up" || r.channel || !this.wantsAgent(env, agent.id)) return;
 		const now = this.d.now();
 		if (r.channelExitedAt !== null && now - r.channelExitedAt < channelBackoffMs(r)) return;
 		this.d.log(`${r.key}: opening channel`);
@@ -750,11 +930,27 @@ export class Controller {
 				this.d.setImage(k.context, img);
 			}
 		});
+		for (const [context, s] of this.overviews) {
+			const agent = this.agentById.get(s.agent);
+			const view: OverviewView = isComplete(s) && agent ? { agent: agent.name, label: this.label(s.host, s.env), count: s.count ? this.countOf(s) : undefined } : {};
+			const img = renderOverview(view);
+			if (this.drawn.get(context) !== img) {
+				this.drawn.set(context, img);
+				this.d.setImage(context, img);
+			}
+		}
 		this.syncWindows();
 		if (changed) this.save();
 	}
 
+	/** The target's sessions as its watcher or channel last reported them; undefined while that isn't current. */
+	private countOf(s: OverviewSettings): CountView | undefined {
+		if (!this.isEnabled(s.host)) return undefined;
+		const r = this.envs.get(`${s.host}/${s.env}`)?.agents.find((a) => a.agent.id === s.agent);
+		return r?.online ? summarize(r.sessions) : undefined;
+	}
+
 	private save(): void {
-		this.d.persist({ slots: this.slots, windows: this.windows, settings: this.settings });
+		this.d.persist({ slots: this.slots, windows: this.windows, settings: this.settings, overviews: this.overviewWindows });
 	}
 }

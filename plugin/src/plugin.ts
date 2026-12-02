@@ -14,6 +14,8 @@ import { MacUi, pickTerminal } from "./ui/macos.ts";
 import type { UiAdapter } from "./ui/ui.ts";
 
 export const ACTION_SUFFIX = ".session";
+/** Overview key: opens an agent's own overview (`claude agents`, `codex agents`) in one environment. */
+export const OVERVIEW_SUFFIX = ".overview";
 
 // Started from the desktop, OpenDeck may hand us a bare PATH: find sbx, tar and osascript where the user's shell would.
 process.env.PATH = localPath();
@@ -22,6 +24,7 @@ const args = parseLaunchArgs(process.argv);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pluginId = args.pluginUUID.replace(/\.sdPlugin$/, "");
 const actionUUID = pluginId + ACTION_SUFFIX;
+const overviewUUID = pluginId + OVERVIEW_SUFFIX;
 
 // Composition root: one UI, the hosts, the agents. Each is replaceable on its own.
 // Each can be turned off in the settings panel.
@@ -51,6 +54,7 @@ let pending: Persisted | undefined;
 const controller = new Controller({
 	now: () => Date.now(),
 	setImage: (c, img) => client.setImage(c, img),
+	setKeySettings: (c, s) => client.setSettings(c, s),
 	persist: (p) => {
 		pending = p;
 		persistTimer ??= setTimeout(() => {
@@ -65,15 +69,21 @@ const controller = new Controller({
 	hosts,
 	agents,
 	ui,
+	panelsStale: (contexts) => {
+		for (const c of contexts) toPanel(overviewUUID, c);
+	},
 });
 
-/** The settings panel's view: settings (hosts on/off included), and the hosts and terminals it can offer. */
-function toPanel(context: string, extra: { saved?: boolean; error?: string } = {}): void {
-	client.sendToPropertyInspector(actionUUID, context, {
+/** The settings panel's view: settings (hosts on/off included), and the hosts and terminals it can offer. An
+ *  overview key's panel also gets the key's own settings and what it can point at. */
+function toPanel(action: string, context: string, extra: { saved?: boolean; error?: string } = {}): void {
+	const key = action === overviewUUID ? controller.getOverview(context) : undefined;
+	client.sendToPropertyInspector(action, context, {
 		type: "settings",
 		settings: controller.getSettings(),
 		hosts: controller.hostChoices(),
 		terminals: controller.terminalChoices(),
+		...(key && { key, choices: controller.envChoices() }),
 		...extra,
 	});
 }
@@ -87,13 +97,19 @@ client.on((e) => {
 		}
 		return;
 	}
-	if (e.action !== actionUUID || !e.context) return;
+	if ((e.action !== actionUUID && e.action !== overviewUUID) || !e.context) return;
+	const overview = e.action === overviewUUID;
 	switch (e.event) {
 		case "willAppear":
-			if (e.payload?.coordinates) controller.keyAppeared(e.context, e.payload.coordinates.row, e.payload.coordinates.column);
+			if (overview) controller.overviewAppeared(e.context, e.payload?.settings);
+			else if (e.payload?.coordinates) controller.keyAppeared(e.context, e.payload.coordinates.row, e.payload.coordinates.column);
 			break;
 		case "willDisappear":
-			controller.keyDisappeared(e.context);
+			if (overview) controller.overviewDisappeared(e.context);
+			else controller.keyDisappeared(e.context);
+			break;
+		case "didReceiveSettings":
+			if (overview) controller.overviewStored(e.context, e.payload?.settings);
 			break;
 		case "keyDown":
 			controller.keyDown(e.context);
@@ -102,15 +118,22 @@ client.on((e) => {
 			controller.keyUp(e.context);
 			break;
 		case "propertyInspectorDidAppear":
-			toPanel(e.context);
+			if (overview) controller.overviewPanel(e.context, true);
+			toPanel(e.action, e.context);
+			break;
+		case "propertyInspectorDidDisappear":
+			if (overview) controller.overviewPanel(e.context, false);
 			break;
 		case "sendToPlugin": {
-			const p = e.payload ?? {};
+			const p = (e.payload ?? {}) as { type?: string; settings?: unknown; key?: unknown };
 			if (p.type === "set") {
 				const r = controller.updateSettings(p.settings);
-				toPanel(e.context, { saved: !r.error, error: r.error });
+				toPanel(e.action, e.context, { saved: !r.error, error: r.error });
+			} else if (p.type === "setKey" && overview) {
+				const r = controller.setOverview(e.context, p.key);
+				toPanel(e.action, e.context, { saved: !!r && !r.error, error: r?.error });
 			} else if (p.type === "get") {
-				toPanel(e.context);
+				toPanel(e.action, e.context);
 			}
 			break;
 		}

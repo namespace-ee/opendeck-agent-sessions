@@ -258,12 +258,12 @@ export class MacUi implements UiAdapter {
 		await this.refresh().catch(() => {}); // the next round tries again
 	}
 
-	async open(title: string, argv: string[]): Promise<WindowRef | undefined> {
+	async open(title: string, argv: string[], cwd?: string): Promise<WindowRef | undefined> {
 		mkdirSync(this.dir, { recursive: true, mode: 0o700 });
 		const n = randomUUID();
 		const launcher = join(this.dir, `${n}.sh`);
 		const pidFile = join(this.dir, `${n}.pid`);
-		const lines = ["#!/bin/sh", 'rm -f "$0"', `echo $$ > ${shq(pidFile)}`, `export PATH=${shq(process.env.PATH ?? "/usr/bin:/bin")}`, 'cd "$HOME" 2>/dev/null || cd /', `exec ${argv.map(shq).join(" ")}`, ""];
+		const lines = ["#!/bin/sh", 'rm -f "$0"', `echo $$ > ${shq(pidFile)}`, `export PATH=${shq(process.env.PATH ?? "/usr/bin:/bin")}`, `cd ${cwd ? `${shq(cwd)} 2>/dev/null || cd ` : ""}"$HOME" 2>/dev/null || cd /`, `exec ${argv.map(shq).join(" ")}`, ""];
 		writeFileSync(launcher, lines.join("\n"), { mode: 0o700 });
 		// The launcher stays if this fails: the window may exist and run it a moment later (it deletes itself).
 		const key = await this.osa(SCRIPTS[this.cfg.terminal].open, [launcher], 15);

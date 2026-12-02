@@ -29,8 +29,12 @@ interface AgentBase {
 	/** Also names its part of the environment watcher, watcher/<id>.sh, which defines `<id>_probe` and the
 	 *  agent's other hooks (env.sh sources it for every id in DECK_AGENTS). */
 	readonly id: string;
+	/** For people: overview key and its window title. */
+	readonly name: string;
 	/** Command that attaches a terminal to one session, run in the environment. */
 	attachArgv(id: string): string[];
+	/** The agent's own interactive overview of its sessions, run in the environment (overview key). */
+	overviewArgv(): string[];
 }
 
 /** Its sessions come in the environment watcher's `snap` lines. */

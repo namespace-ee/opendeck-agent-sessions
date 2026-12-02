@@ -108,8 +108,12 @@ A sandbox stops about 30 s after its last exec ends; background sessions don't c
 The watcher and channels are execs, so a watched sandbox doesn't sleep:
 
 - **Watch while a key is visible:** hosts are followed and every running environment watched while at
-  least one of our keys is visible, on any device. With none (unplugged, another profile or page), every
-  watcher, channel and `sbx events` stops; until a host reports again, its environments are `unknown`.
+  least one session key is visible, on any device. Without one, only what a visible overview key counts
+  is: its host followed, its environment watched, its agent's channel open. With neither (unplugged,
+  another profile or page), every watcher, channel and `sbx events` stops; until a host reports again,
+  its environments are `unknown`. An overview key's open settings panel follows the enabled hosts (to
+  list their environments) and watches nothing. One `reconcile` applies these rules whenever keys, their
+  settings, panels or hosts change; nothing polls.
 - **Never wake:** the watcher starts only in a sandbox reported `running` (`sbx exec` starts a stopped one).
 - **Stopped:** nothing is started or stopped; its execs end with it.
 
@@ -147,6 +151,31 @@ for it. A long press is the escape hatch when a window has drifted.
   Enter cancels the turn.
 
 Settings panel: X (1–1440 min), long press (200–3000 ms).
+
+## Overview keys
+
+A second action (`ee.namespace.agent-sessions.overview`) for getting sessions back: rather than the deck
+deciding which hidden sessions deserve a key, a key opens the agent's own overview, where you pick. A
+session you reactivate there (reply, open) is working again and takes a free session key by the usual rules.
+
+- **Target, per key:** host + environment, agent, `count` (show the bubble), and a folder for this
+  computer. Kept in the key's own OpenDeck settings (the panel sends them; the plugin validates and stores
+  them with `setSettings`). Everything else stays plugin-wide.
+- **Command:** the agent adapter's `overviewArgv()` in the host's `interactiveArgv`: `claude agents`, or
+  `codex agents` (daemon mode without `--remote`: it starts the daemon, which then stays up, so the watcher
+  reports Codex up). In the folder, if set, else home.
+- **Window:** one per target, tracked by the UI's handle like a session window and saved in global
+  settings (`overviews`); a short press focuses it or opens one, a long press replaces it. Handles of
+  windows found closed after the UI's refresh are dropped.
+- **Bubble:** the target's current session list (the same snapshot the session keys use), its length and
+  the most urgent state (blocked, working, else idle). Absent while not current (environment not
+  running, agent down, host turned off); a stopped sandbox is never woken for it.
+
+Measured with the real agents (Claude Code 2.1.334, Codex CLI 0.172.0): `claude agents` lists the same
+sessions as `claude agents --json --all` (background), and asks to trust its working directory unless
+trusted, every time for `$HOME`; `codex agents` brings the daemon up and leaves it running, and shows
+Codex's own update prompt first when a newer version is out. `plugin/test/e2e-real-overview.test.ts`
+(opt-in) drives both through a pty.
 
 ## Verified and open
 
