@@ -8,7 +8,7 @@
 # `probe` command), <agent>_tick <nudged> (line agents: read sessions, report them with `snap`), and for the
 # overview keys' health <agent>_alive, which sets ALIVE to up (its harness answers), left (traces of one that went
 # away without cleaning up, nothing answering) or none, without forking, and <agent>_login, which fails with 1 if
-# it isn't logged in (a fork: asked only after a `health <agent>` command).
+# it isn't logged in (a fork: asked only after a `health <agent>` command, for at most DECK_LOGIN_TIMEOUT s).
 #
 # Out, one JSON line each:
 #   {"t":"agents","states":{"claude":"up","codex":"down"},"health":{"claude":"online","codex":"offline"}}
@@ -30,6 +30,7 @@ if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
 fi
 AGENTS="${DECK_AGENTS:-}"
 SAFETY="${DECK_SAFETY:-1800}" # rare forks (login checks) repeat this often
+LOGIN_TIMEOUT="${DECK_LOGIN_TIMEOUT:-20}" # a login check that hangs this long counts as "can't tell"
 DECK_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 for a in $AGENTS; do . "$DECK_DIR/$a.sh"; done
 
@@ -66,6 +67,31 @@ report() {
 	out "{\"t\":\"agents\",\"states\":{${s%,}},\"health\":{${h%,}}}"
 }
 
+# Kills process $1 and everything under it (pgrep, where there is one).
+kill_tree() {
+	local c
+	for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
+	kill "$1" 2>/dev/null
+}
+
+# Runs "$@" (e.g. an agent's _login) in the background for at most LOGIN_TIMEOUT s, so a hung CLI can't stall the
+# loop: its exit status, or 124 once it was killed with what it started.
+bounded() {
+	local pid n=0
+	"$@" &
+	pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		if [ $n -ge $((LOGIN_TIMEOUT * 10)) ]; then
+			kill_tree "$pid"
+			wait "$pid" 2>/dev/null
+			return 124
+		fi
+		sleep 0.1
+		n=$((n + 1))
+	done
+	wait "$pid"
+}
+
 # How agent $1's harness is doing, into HEALTH: online while it answers; crashed if it left traces after this watcher
 # saw it online (traces from before, e.g. a sandbox stopped under it, are offline); offline otherwise. Not logged in
 # = problem (unless crashed), checked once a `health` command asked for it, then on a change and every SAFETY s.
@@ -79,10 +105,11 @@ health_of() {
 	up) HEALTH=online; printf -v "$seen" 1 ;;
 	left) [ "${!seen:-0}" = 1 ] && HEALTH=crashed ;;
 	esac
-	if [ "${!want:-0}" = 1 ] && { [ "$HEALTH" != "${!last:-}" ] || [ -z "${!at:-}" ] || [ $((SECONDS - ${!at})) -ge "$SAFETY" ]; }; then
+	if [ "${!want:-0}" = 1 ] && declare -F "${a}_login" >/dev/null &&
+		{ [ "$HEALTH" != "${!last:-}" ] || [ -z "${!at:-}" ] || [ $((SECONDS - ${!at})) -ge "$SAFETY" ]; }; then
 		printf -v "$at" '%s' "$SECONDS"
-		"${a}_login"
-		if [ $? = 1 ]; then printf -v "$ok" 0; else printf -v "$ok" 1; fi # logged in, or can't tell
+		bounded "${a}_login"
+		if [ $? = 1 ]; then printf -v "$ok" 0; else printf -v "$ok" 1; fi # logged in, or can't tell (failed, hung)
 	fi
 	printf -v "$last" '%s' "$HEALTH"
 	[ "${!ok:-1}" = 0 ] && [ $HEALTH != crashed ] && HEALTH=problem

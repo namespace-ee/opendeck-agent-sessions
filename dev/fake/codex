@@ -7,6 +7,8 @@
 //                                     Threads come from the JSON file $DECK_FAKE_CODEX_THREADS (array of Thread
 //                                     objects with `status`); edits to it are broadcast like the real daemon does
 //                                     (thread/started, thread/status/changed, thread/closed). No file: no threads.
+//   codex login status              → "Logged in using ChatGPT"; $DECK_FAKE_CODEX_LOGIN=out: "Not logged in", exit 1;
+//                                     =hang: never answers
 //   anything else (e.g. resume)     → recorded, exit 0
 "use strict";
 const fs = require("node:fs");
@@ -14,6 +16,16 @@ const net = require("node:net");
 const path = require("node:path");
 const args = process.argv.slice(2);
 try { fs.appendFileSync(process.env.DECK_FAKE_LOG || "/dev/null", `codex ${args.join(" ")}\n`); } catch {}
+
+if (args[0] === "login" && args[1] === "status") {
+	const how = process.env.DECK_FAKE_CODEX_LOGIN;
+	if (how === "hang") setInterval(() => {}, 1 << 30);
+	else {
+		console.log(how === "out" ? "Not logged in" : "Logged in using ChatGPT");
+		process.exit(how === "out" ? 1 : 0);
+	}
+	return;
+}
 
 const sock = path.join(process.env.CODEX_HOME || path.join(process.env.HOME || "", ".codex"), "app-server-control/app-server-control.sock");
 const isProxy = args[0] === "app-server" && args[1] === "proxy";

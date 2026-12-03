@@ -117,4 +117,22 @@ sleep 0.5
 check "codex not on PATH: absent" "$(state)" absent
 stop
 
+# 10. Login checks: not logged in = problem; a hung check is given up on (can't tell) and stalls nothing
+ln -s "$FAKE/codex" "$T/bin/codex" # installed again (9 removed it)
+daemon_up
+DECK_FAKE_CODEX_LOGIN=out start
+until_ '[ "$(state)" = up ]'
+echo "health codex" >&5
+until_ '[ "$(health)" = problem ]'; check "not logged in: problem" "$(state) $(health)" "up problem"
+stop
+DECK_FAKE_CODEX_LOGIN=hang DECK_LOGIN_TIMEOUT=1 start 1
+until_ '[ "$(state)" = up ]'
+echo "health codex" >&5
+until_ '[ "$(logins)" = 1 ]'
+sleep 2.5
+check "hung login check: given up on, still online and reporting" "$(health) $(tail -1 "$OUT" | grep -c '"t":"hb"')" "online 1"
+check "the hung codex was killed" "$(pgrep -f "$T/bin/codex login status" >/dev/null && echo running || echo gone)" gone
+stop
+daemon_kill
+
 [ $fail = 0 ] && echo "codex: pass" || { echo "codex: FAIL"; exit 1; }
