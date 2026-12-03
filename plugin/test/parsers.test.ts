@@ -5,7 +5,11 @@ import { parseWatcherLine } from "../src/core/watcher.ts";
 import { SbxLifecycle } from "../src/core/sbx.ts";
 
 test("watcher lines: agents, a Claude snap as printed, heartbeat; garbage is null", () => {
-	assert.deepEqual(parseWatcherLine(`{"t":"agents","states":{"claude":"up","codex":"down","x":"weird"}}`), { t: "agents", states: { claude: "up", codex: "down" } });
+	assert.deepEqual(parseWatcherLine(`{"t":"agents","states":{"claude":"up","codex":"down","x":"weird"}}`), { t: "agents", states: { claude: "up", codex: "down" }, health: {} });
+	assert.deepEqual(
+		parseWatcherLine(`{"t":"agents","states":{"claude":"up","codex":"down"},"health":{"claude":"crashed","codex":"offline","x":"meh"}}`),
+		{ t: "agents", states: { claude: "up", codex: "down" }, health: { claude: "crashed", codex: "offline" } },
+	);
 	const snap = parseWatcherLine(`{"t":"snap","agent":"claude","sessions":[{"id":"7fad2188","sessionId":"7fad2188-aaaa","name":"t9-v2","startedAt":1795683932000,"state":"done","status":"idle"}]}`);
 	assert.equal(snap?.t === "snap" && snap.agent, "claude");
 	assert.deepEqual(parseClaudeSessions(snap?.t === "snap" ? snap.sessions : null), [

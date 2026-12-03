@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OpenDeckClient, parseLaunchArgs } from "./opendeck.ts";
-import { Controller, type Persisted } from "./controller.ts";
+import { Controller, type KeyKindId, type Persisted } from "./controller.ts";
 import { SbxHost } from "./hosts/sbx.ts";
 import { LocalHost, localPath } from "./hosts/local.ts";
 import type { HostAdapter } from "./hosts/host.ts";
@@ -14,6 +14,8 @@ import { MacUi, pickTerminal } from "./ui/macos.ts";
 import type { UiAdapter } from "./ui/ui.ts";
 
 export const ACTION_SUFFIX = ".session";
+/** Overview key: opens an agent's own overview (`claude agents`, `codex agents`) in one environment. */
+export const OVERVIEW_SUFFIX = ".overview";
 
 // Started from the desktop, OpenDeck may hand us a bare PATH: find sbx, tar and osascript where the user's shell would.
 process.env.PATH = localPath();
@@ -22,6 +24,9 @@ const args = parseLaunchArgs(process.argv);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pluginId = args.pluginUUID.replace(/\.sdPlugin$/, "");
 const actionUUID = pluginId + ACTION_SUFFIX;
+const overviewUUID = pluginId + OVERVIEW_SUFFIX;
+/** Our actions, by the kind of key they are. */
+const kinds: Record<string, KeyKindId> = { [actionUUID]: "session", [overviewUUID]: "overview" };
 
 // Composition root: one UI, the hosts, the agents. Each is replaceable on its own.
 // Each can be turned off in the settings panel.
@@ -44,6 +49,14 @@ const ui: UiAdapter =
 		? new MacUi({ terminal: await pickTerminal(), osascript: process.env.DECK_OSASCRIPT ?? "osascript" })
 		: new Plasma6Ui({ konsole: process.env.DECK_KONSOLE ?? "konsole", qdbus: process.env.DECK_QDBUS ?? "qdbus6" });
 
+// Each agent's icon for its overview keys: icons/agents/<agent>.svg, one-colour (currentColor), read once.
+const agentIcons = new Map<string, string>();
+for (const a of agents) {
+	try {
+		agentIcons.set(a.id, readFileSync(join(root, "icons", "agents", `${a.id}.svg`), "utf8"));
+	} catch {} // the renderer shows none
+}
+
 const client = new OpenDeckClient(args);
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 let pending: Persisted | undefined;
@@ -51,6 +64,7 @@ let pending: Persisted | undefined;
 const controller = new Controller({
 	now: () => Date.now(),
 	setImage: (c, img) => client.setImage(c, img),
+	setKeySettings: (c, s) => client.setSettings(c, s),
 	persist: (p) => {
 		pending = p;
 		persistTimer ??= setTimeout(() => {
@@ -65,15 +79,22 @@ const controller = new Controller({
 	hosts,
 	agents,
 	ui,
+	panelsStale: (contexts) => {
+		for (const c of contexts) toPanel(overviewUUID, c);
+	},
+	agentIcon: (id) => agentIcons.get(id),
 });
 
-/** The settings panel's view: settings (hosts on/off included), and the hosts and terminals it can offer. */
-function toPanel(context: string, extra: { saved?: boolean; error?: string } = {}): void {
-	client.sendToPropertyInspector(actionUUID, context, {
+/** The settings panel's view: settings (hosts on/off included), and the hosts and terminals it can offer. An
+ *  overview key's panel also gets the key's own settings and what it can point at. */
+function toPanel(action: string, context: string, extra: { saved?: boolean; error?: string } = {}): void {
+	const key = controller.getOverview(context);
+	client.sendToPropertyInspector(action, context, {
 		type: "settings",
 		settings: controller.getSettings(),
 		hosts: controller.hostChoices(),
 		terminals: controller.terminalChoices(),
+		...(key && { key, choices: controller.envChoices() }),
 		...extra,
 	});
 }
@@ -87,13 +108,18 @@ client.on((e) => {
 		}
 		return;
 	}
-	if (e.action !== actionUUID || !e.context) return;
+	if (!e.action || !e.context) return;
+	const kind = kinds[e.action];
+	if (!kind) return;
 	switch (e.event) {
 		case "willAppear":
-			if (e.payload?.coordinates) controller.keyAppeared(e.context, e.payload.coordinates.row, e.payload.coordinates.column);
+			if (e.payload?.coordinates) controller.keyAppeared(e.context, e.payload.coordinates.row, e.payload.coordinates.column, kind, e.payload.settings);
 			break;
 		case "willDisappear":
 			controller.keyDisappeared(e.context);
+			break;
+		case "didReceiveSettings":
+			controller.keyStored(e.context, e.payload?.settings);
 			break;
 		case "keyDown":
 			controller.keyDown(e.context);
@@ -102,15 +128,22 @@ client.on((e) => {
 			controller.keyUp(e.context);
 			break;
 		case "propertyInspectorDidAppear":
-			toPanel(e.context);
+			controller.keyPanel(e.context, true);
+			toPanel(e.action, e.context);
+			break;
+		case "propertyInspectorDidDisappear":
+			controller.keyPanel(e.context, false);
 			break;
 		case "sendToPlugin": {
-			const p = e.payload ?? {};
+			const p = (e.payload ?? {}) as { type?: string; settings?: unknown; key?: unknown };
 			if (p.type === "set") {
 				const r = controller.updateSettings(p.settings);
-				toPanel(e.context, { saved: !r.error, error: r.error });
+				toPanel(e.action, e.context, { saved: !r.error, error: r.error });
+			} else if (p.type === "setKey") {
+				const r = controller.setOverview(e.context, p.key);
+				toPanel(e.action, e.context, { saved: !!r && !r.error, error: r?.error });
 			} else if (p.type === "get") {
-				toPanel(e.context);
+				toPanel(e.action, e.context);
 			}
 			break;
 		}

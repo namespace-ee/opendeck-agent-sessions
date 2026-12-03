@@ -19,6 +19,37 @@ claude_probe() {
 	if command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; then PROBE=up; else PROBE=absent; fi
 }
 
+# Claude's supervisor (`claude daemon`), for the overview keys' health. It runs on demand (started by `claude agents`
+# or a background session) and exits by itself when idle; a clean exit (idle, `claude daemon stop`) removes
+# daemon.status.json, a crash leaves it naming a dead pid. So: that pid alive with the start time it recorded = up;
+# the file without it = left; no file = none. Read without forking.
+claude_alive() {
+	local f="$CLAUDE_DIR/daemon.status.json" txt="" pid="" start=""
+	ALIVE=none
+	[ -f "$f" ] || return 0
+	IFS= read -r -d '' txt < "$f" || true
+	[[ $txt =~ \"supervisorPid\"[[:space:]]*:[[:space:]]*([0-9]+) ]] && pid=${BASH_REMATCH[1]}
+	[[ $txt =~ \"supervisorProcStart\"[[:space:]]*:[[:space:]]*\"?([0-9]+) ]] && start=${BASH_REMATCH[1]}
+	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && claude_started "$pid" "$start"; then ALIVE=up; else ALIVE=left; fi
+}
+
+claude_login() {
+	case "$("${claude_bin:-claude}" auth status </dev/null 2>/dev/null)" in
+	*'"loggedIn": false'* | *'"loggedIn":false'*) return 1 ;;
+	esac
+}
+
+# Is pid $1 the process that started at $2 (clock ticks since boot, field 22 of /proc/<pid>/stat)? Without /proc
+# (macOS) or a recorded start, alive is enough.
+claude_started() {
+	local stat rest
+	[ -n "$2" ] && [ -r "/proc/$1/stat" ] || return 0
+	IFS= read -r stat < "/proc/$1/stat" || return 0
+	rest=${stat##*) } # after the command name, which may hold spaces and parentheses: fields 3…
+	set -- "$2" $rest
+	[ "${21}" = "$1" ] # field 22 is the 20th after ")"; $1 is the recorded start
+}
+
 claude_start() {
 	claude_bin=$(command -v claude || echo "$HOME/.local/bin/claude")
 	if [ -z "${DECK_NO_NOTIFY:-}" ] && command -v node >/dev/null; then

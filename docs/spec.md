@@ -69,7 +69,8 @@ laptop: OpenDeck ─ plugin ─┬─ sbx events --json sandbox.lifecycle (one, 
   watcher start (`sbx exec <sandbox> printenv HOME`, then a tar stream made on this computer into
   `sbx exec -i <sandbox> tar -x`; tar replaces files, so a running watcher keeps its own). It reports each agent as
   `absent`, `down` or `up` (on a change, and after a `probe <agent>` command from the plugin on its
-  stdin), the sessions of line agents, and a heartbeat at least every 180 s; one silent for 2 × that + 30 s
+  stdin) with each agent's health for the overview keys (`offline`, `online`, `crashed`, `problem`; see
+  Overview keys), the sessions of line agents, and a heartbeat at least every 180 s; one silent for 2 × that + 30 s
   is replaced, after a 5 s backoff. It ends when its stdin (the plugin's pipe) closes, so a killed plugin
   leaves nothing awake. Agents installed later are picked up by its next check (every 2 s, no forks).
 - **Line agent, Claude** (`watcher/claude.sh`): its sessions are `claude agents --json --all`, filtered to
@@ -108,8 +109,12 @@ A sandbox stops about 30 s after its last exec ends; background sessions don't c
 The watcher and channels are execs, so a watched sandbox doesn't sleep:
 
 - **Watch while a key is visible:** hosts are followed and every running environment watched while at
-  least one of our keys is visible, on any device. With none (unplugged, another profile or page), every
-  watcher, channel and `sbx events` stops; until a host reports again, its environments are `unknown`.
+  least one session key is visible, on any device. Without one, only what visible overview keys point at
+  is: their hosts followed, their environments watched (while running), their agents' channels open. With neither (unplugged,
+  another profile or page), every watcher, channel and `sbx events` stops; until a host reports again,
+  its environments are `unknown`. An overview key's open settings panel follows the enabled hosts (to
+  list their environments) and watches nothing. One `reconcile` applies these rules whenever keys, their
+  settings, panels or hosts change; nothing polls.
 - **Never wake:** the watcher starts only in a sandbox reported `running` (`sbx exec` starts a stopped one).
 - **Stopped:** nothing is started or stopped; its execs end with it.
 
@@ -132,7 +137,8 @@ Slots are sticky: the sort decides where a new session lands and never moves one
 ## Key press and windows
 
 One Konsole window per session, tracked by PID plus process start time, so a reused PID is never taken
-for it. A long press is the escape hatch when a window has drifted.
+for it. A long press is the escape hatch when a window has drifted. A window's handle is kept (in the global
+settings) until the UI's refresh finds the window closed.
 
 - **Short press:** if the window lives, a one-shot KWin script sets `workspace.activeWindow` to the
   window with that `pid`. Otherwise open `konsole --separate -p tabtitle=… -e sbx exec -it <sandbox>
@@ -147,6 +153,60 @@ for it. A long press is the escape hatch when a window has drifted.
   Enter cancels the turn.
 
 Settings panel: X (1–1440 min), long press (200–3000 ms).
+
+## Overview keys
+
+A second action (`ee.namespace.agent-sessions.overview`) for getting sessions back: rather than the deck
+deciding which hidden sessions deserve a key, a key opens the agent's own overview, where you pick. A
+session you reactivate there (reply, open) is working again and takes a free session key by the usual rules.
+
+- **Target, per key:** host + environment, agent, `count` (show the bubble), a folder for this computer,
+  and `icon` (a custom SVG document, ≤ 32 KB; empty = the agent's own, `icons/agents/<agent>.svg`). Kept in
+  the key's own OpenDeck settings (the panel sends them; the plugin validates and stores them with
+  `setSettings`). Everything else stays plugin-wide.
+- **Look:** like a session key: where on top (`local` or the sandbox), the icon, the agent's name at the
+  bottom. It shows the agent's health, never its sessions' states: black unless something is wrong. Icon
+  grey = offline, blue = online; red background = crashed; yellow = problem (it answers but can't work as
+  set up: not logged in). A one-colour icon (`currentColor`) is tinted; a coloured custom one keeps its
+  colours while live, and is drawn grey (and dim on black) otherwise. The renderer nests the SVG with its
+  `viewBox` and root paint attributes. `core/svg.ts` reads it for both the validation and the renderer, and
+  drops scripts, handlers, external links and url()s: a best-effort filter, not a sanitiser, safe enough
+  because a key image is shown as an image.
+- **Health** (the watcher's, per agent; reported only when it changes): the agent's harness, Claude's
+  supervisor (`claude daemon`, on demand) or Codex's daemon. `online`: it runs (Claude:
+  `daemon.status.json` names a live pid with the start time it recorded, read without forking; Codex: the
+  watcher's `up`). `crashed`: it went away without cleaning up (status file or socket left, nothing
+  answering) after this watcher saw it online. A clean exit (idle, `daemon stop`) removes both, so it is
+  `offline`; traces from before the watcher started (e.g. the sandbox stopped under the daemon) are
+  `offline` too. `problem`: not logged in (`claude auth status`, `codex login status`), asked only once the
+  plugin sends `health <agent>` (an overview key shows that agent there), then when the health changes
+  and every 30 min. The key is `offline` while that isn't current: environment not running, no watcher,
+  host turned off. Every visible overview key watches its running environment (so that sandbox doesn't
+  sleep); a stopped one is never woken.
+- **Command:** the agent adapter's `overviewArgv()` in the host's `interactiveArgv`: `claude agents`, or
+  `codex agents` (daemon mode without `--remote`: it starts the daemon, which then stays up, so the watcher
+  reports Codex up). In the folder, if set, else home.
+- **Window:** one per target, in the same window map as the session windows (`windows`, key
+  `overview:<host>/<env>/<agent>`), through the same focus-or-open path.
+- **Presses:** the session keys' gestures with one more stage. Short: focus the window, else open it. Long
+  (held `longPressMs`; acts on release, as the hold may still follow): close it and open a fresh one. Held 3 s: the key says `stopping…`, closes the window, and stops the target: the
+  host's `stop` (sbx: `sbx stop <sandbox>`, which ends everything in it), or where the host can't stop its
+  environment (this computer) only the agent's harness (the host's `exec` of `stopArgv()`: `claude daemon stop --any`, as plain
+  `daemon stop` refuses an on-demand supervisor; `codex app-server daemon stop`). Releasing after that opens
+  nothing; nothing restarts until a press. Overview keys take no part in two-key swaps.
+- **Bubble:** the number of sessions the agent knows there (the same snapshot the session keys use), only
+  while it is online.
+
+Measured with the real agents (Claude Code 2.1.334, Codex CLI 0.172.0): `claude agents` lists the same
+sessions as `claude agents --json --all` (background), and asks to trust its working directory unless
+trusted, every time for `$HOME`; `codex agents` brings the daemon up and leaves it running, and shows
+Codex's own update prompt first when a newer version is out. `plugin/test/e2e-real-overview.test.ts`
+(opt-in) drives both through a pty. Stops and crashes were measured in throwaway homes (Claude Code
+2.1.335, Codex CLI 0.172.0): Claude's supervisor exits ~10 s after its last client when no background
+session runs, removing `daemon.status.json` and its socket directory; SIGKILL leaves the file (a dead
+`supervisorPid`), a socket that refuses connections, and orphan workers, and nothing restarts it until a
+client does. Codex's clean stop removes its socket and `app-server-daemon/daemon.pid`; SIGKILL leaves both,
+and `daemon version` fails with "Connection refused".
 
 ## Verified and open
 

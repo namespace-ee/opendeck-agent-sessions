@@ -4,7 +4,7 @@
 // directories added.
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { spawnProc, type Proc } from "../sys/proc.ts";
+import { runOk, spawnProc, type Proc } from "../sys/proc.ts";
 import type { EnvInfo, HostAdapter } from "./host.ts";
 
 /** The one environment, and its label on keys and window titles. */
@@ -23,6 +23,7 @@ export function localPath(path = process.env.PATH ?? "", home = homedir(), node 
 export class LocalHost implements HostAdapter {
 	readonly id = "local";
 	readonly name = "This computer";
+	readonly local = true;
 	private readonly prefix: string[];
 	private readonly watcher: string;
 
@@ -48,6 +49,10 @@ export class LocalHost implements HostAdapter {
 
 	spawn(_env: string, argv: string[]): Proc {
 		return spawnProc([...this.prefix, ...argv]);
+	}
+
+	exec(_env: string, argv: string[]): Promise<void> {
+		return runOk([...this.prefix, ...argv], { timeoutSec: 30, killAfterSec: 5 });
 	}
 
 	interactiveArgv(_env: string, argv: string[]): string[] {

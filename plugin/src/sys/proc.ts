@@ -23,6 +23,12 @@ export async function run(argv: string[], o: RunOptions): Promise<RunResult> {
 	return { code: r.code, stdout: r.stdout.toString("utf8"), stderr: r.stderr };
 }
 
+/** run(), for a command whose output doesn't matter: rejects if it fails (or times out), with the start of its stderr. */
+export async function runOk(argv: string[], o: RunOptions): Promise<void> {
+	const r = await run(argv, o);
+	if (r.code !== 0) throw new Error(`${argv.join(" ")} failed (${r.code})${r.stderr.trim() ? `: ${r.stderr.trim().slice(0, 200)}` : ""}`);
+}
+
 /** run(), with stdout as bytes (e.g. a tar stream). The child stays in our process group, so it can't take the
  *  terminal. Timed by our own timers, not GNU `timeout` (not on every macOS). */
 export function runBytes(argv: string[], o: RunOptions): Promise<{ code: number; stdout: Buffer; stderr: string }> {

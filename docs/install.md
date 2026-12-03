@@ -121,6 +121,8 @@ Codex proxy, while Codex is up). So:
 
 - **Watches every running sandbox while any Agent session key is visible**, on any device. A sandbox
   the plugin watches doesn't sleep.
+- **An Agent overview key** watches only its own sandbox (and only its agent's Codex proxy), while it is
+  visible and the sandbox is running, to show how its agent is doing: that sandbox doesn't sleep either.
 - **With no key visible** (deck unplugged, another profile or page), it stops every watcher, proxy and
   its `sbx events`, and sandboxes sleep on sbx's own rule. A key visible again: it lists them again and
   watches the running ones.
@@ -146,9 +148,43 @@ The plugin log says when: `no key visible: stopping everything`, `a key is visib
   and pick **Run in background**. Careful: the Codex dialog highlights *Cancel task*, so Ctrl+C then
   Enter stops the turn.
 
+## Agent overview keys
+
+A second action, **Agents → Agent overview**: one key per place you work in. A press opens the agent's own
+overview of its sessions there, `claude agents` (agent view) or `codex agents` (command center), in a
+terminal window; from it you open, reply to, start or remove sessions. A session you bring back to work
+from there gets an Agent session key again by the usual rules (working or blocked takes a free key).
+
+- **Its own settings** (click the key): **Open in** (a sandbox, or this computer; *Other sandbox…* for
+  one that isn't running yet), **Agent**, **Icon** (an SVG of at most 32 KB, e.g. your project's logo;
+  *Use agent icon* goes back), **Show the number of sessions**, and for this computer a **Folder**.
+  Everything else (terminal, long press, hosts) is shared with the session keys.
+- **What it shows:** the sandbox name (or `local`) on top, the icon, the agent at the bottom. The
+  background stays black unless something is wrong:
+  - grey icon: the agent isn't running there (or the sandbox is stopped);
+  - blue icon: it's running;
+  - red: it crashed (its daemon died without cleaning up);
+  - yellow: it runs but can't work as set up: not logged in.
+- **Short press:** focus its window if it is open, else open one. Two keys with the same sandbox and
+  agent share the window. A stopped sandbox is started by the press (`sbx exec`), and `codex agents`
+  starts the Codex daemon if it isn't running.
+- **Long press:** close that window and open a fresh one (on release).
+- **Hold 3 s:** the key says *stopping…*, closes its window and stops the sandbox (`sbx stop`). On this
+  computer it stops only the agent's daemon (`claude daemon stop --any`, `codex app-server daemon stop`);
+  sessions keep their state. Nothing starts again until you press it.
+- **The number** (top right, when turned on): the sessions that agent knows there, the same list as
+  the session keys use (`claude agents --json --all`; Codex's loaded threads and those finished within
+  X). Shown only while the agent is running.
+- **Folder** (this computer): where the overview starts, and where Claude starts sessions you
+  dispatch from it. Empty means your home folder, which Claude asks you to trust on every start (*Yes
+  lasts for this session only*); pick a project folder you trust. In a sandbox the overview starts where
+  `sbx exec` does.
+- A host turned off under *Show sessions from* stops watching (the key shows grey), not the key: it
+  still opens what it is set to.
+
 ## Settings
 
-Click any Agent session key; the panel below the deck has:
+Click any Agent session key (or an Agent overview key, below its own settings); the panel has:
 
 | Setting | Default | Range |
 |---|---|---|

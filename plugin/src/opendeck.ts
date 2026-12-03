@@ -93,6 +93,10 @@ export class OpenDeckClient {
 	setTitle(context: string, title: string): void {
 		this.send({ event: "setTitle", context, payload: { title, target: 0 } });
 	}
+	/** One key's own settings; OpenDeck keeps them with the key in its profile. */
+	setSettings(context: string, payload: object): void {
+		this.send({ event: "setSettings", context, payload });
+	}
 	getGlobalSettings(): void {
 		this.send({ event: "getGlobalSettings", context: this.args.pluginUUID });
 	}

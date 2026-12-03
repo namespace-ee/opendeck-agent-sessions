@@ -1,4 +1,10 @@
 #!/bin/bash
-# Fake claude: `claude agents --json --all` prints the JSON file $DECK_FAKE_AGENTS.
+# Fake claude: `claude agents --json --all` prints the JSON file $DECK_FAKE_AGENTS; `claude auth status` says logged
+# out while the file $DECK_FAKE_LOGGED_OUT exists. Calls other than `agents` are recorded to $DECK_FAKE_LOG.
 [ "$1 $2" = "agents --json" ] && { cat "${DECK_FAKE_AGENTS:?}"; exit 0; }
+echo "claude $*" >> "${DECK_FAKE_LOG:-/dev/null}"
+if [ "$1 $2" = "auth status" ]; then
+	if [ -n "${DECK_FAKE_LOGGED_OUT:-}" ] && [ -e "$DECK_FAKE_LOGGED_OUT" ]; then echo '{"loggedIn": false}'; exit 1; fi
+	echo '{"loggedIn": true, "authMethod": "api_key"}'; exit 0
+fi
 echo "fake claude: unsupported: $*" >&2; exit 2

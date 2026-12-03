@@ -1,0 +1,21 @@
+#!/bin/bash
+# Konsole stand-in for tests against the real agents (plugin/test/e2e-real-overview.test.ts): runs the -e command in
+# a real pty (dev/real/pty-screen.py) in the --workdir directory, and appends what it shows, as plain text, to
+# $DECK_SCREEN_DIR/<pid>.txt. Like dev/fake/konsole it records its args in $DECK_FAKE_LOG and its /proc/<pid>/comm
+# is "konsole" (it doesn't exec), so the plugin tracks, focuses and closes it as a Konsole window. Ends when the
+# command does, or on SIGTERM (a long press), which ends the command too.
+echo "konsole $$ $*" >> "${DECK_FAKE_LOG:-/dev/null}"
+here=$(cd "$(dirname "$0")" && pwd)
+dir=$HOME
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--workdir) dir=$2; shift 2 ;;
+	-p) shift 2 ;;
+	-e) shift; break ;;
+	*) shift ;;
+	esac
+done
+python3 -I "$here/pty-screen.py" "${DECK_SCREEN_DIR:-/tmp}/$$.txt" "$dir" "$@" &
+child=$!
+trap 'kill -TERM $child 2>/dev/null; wait $child; exit 0' TERM
+wait $child

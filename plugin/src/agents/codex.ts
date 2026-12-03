@@ -22,6 +22,7 @@ export interface CodexOptions {
 export class CodexAgent implements StreamAgent {
 	readonly id = "codex";
 	readonly kind = "stream";
+	readonly name = "Codex";
 	readonly heartbeatMs: number;
 	private readonly opts: CodexOptions;
 
@@ -36,6 +37,16 @@ export class CodexAgent implements StreamAgent {
 
 	attachArgv(id: string): string[] {
 		return ["codex", "resume", id, "--remote", "unix://"];
+	}
+
+	/** Agent command center. Without --remote it uses the daemon and starts it if there is none (as `codex` does),
+	 *  which then stays up: the environment watcher reports Codex up and its channel opens. */
+	overviewArgv(): string[] {
+		return ["codex", "agents"];
+	}
+
+	stopArgv(): string[] {
+		return ["codex", "app-server", "daemon", "stop"];
 	}
 }
 

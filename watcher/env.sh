@@ -5,13 +5,18 @@
 # on this computer, ~/.local/share/opendeck-agent-sessions/watcher/ in a sandbox (copied in by the sbx host).
 # Each agent's fragment (<agent>.sh next to this file, sourced at start) defines <agent>_probe, which sets PROBE to absent|down|up
 # without forking, and optionally <agent>_start / _stop (on entering / leaving up), <agent>_reset (on a
-# `probe` command) and <agent>_tick <nudged> (line agents: read sessions, report them with `snap`).
+# `probe` command), <agent>_tick <nudged> (line agents: read sessions, report them with `snap`), and for the
+# overview keys' health <agent>_alive, which sets ALIVE to up (its harness answers), left (traces of one that went
+# away without cleaning up, nothing answering) or none, without forking, and <agent>_login, which fails with 1 if
+# it isn't logged in (a fork: asked only after a `health <agent>` command, for at most DECK_LOGIN_TIMEOUT s).
 #
 # Out, one JSON line each:
-#   {"t":"agents","states":{"claude":"up","codex":"down"}}   at start, on a change, after a `probe` command
+#   {"t":"agents","states":{"claude":"up","codex":"down"},"health":{"claude":"online","codex":"offline"}}
+#                                                            at start, on a change, after a `probe` command
 #   {"t":"snap","agent":"claude","sessions":[...]}           a line agent's sessions, when they change
 #   {"t":"hb"}                                               when nothing else was printed for REFRESH s
-# In, on stdin: `probe <agent>` (check again now). EOF: the plugin is gone; exit.
+# In, on stdin: `probe <agent>` (check again now), `health <agent>` (an overview key shows it: also check that it
+# is logged in, which forks). EOF: the plugin is gone; exit.
 set -u
 REFRESH="${DECK_REFRESH:-180}"
 POLL="${DECK_POLL:-2}"
@@ -24,6 +29,8 @@ if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
 	DRAIN=""
 fi
 AGENTS="${DECK_AGENTS:-}"
+SAFETY="${DECK_SAFETY:-1800}" # rare forks (login checks) repeat this often
+LOGIN_TIMEOUT="${DECK_LOGIN_TIMEOUT:-20}" # a login check that hangs this long counts as "can't tell"
 DECK_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 for a in $AGENTS; do . "$DECK_DIR/$a.sh"; done
 
@@ -52,9 +59,61 @@ snap() {
 }
 
 report() {
-	local a v s=""
-	for a in $AGENTS; do v="st_$a"; s="$s\"$a\":\"${!v}\","; done
-	out "{\"t\":\"agents\",\"states\":{${s%,}}}"
+	local a v s="" h=""
+	for a in $AGENTS; do
+		v="st_$a"; s="$s\"$a\":\"${!v}\","
+		v="hl_$a"; [ -n "${!v:-}" ] && h="$h\"$a\":\"${!v}\","
+	done
+	out "{\"t\":\"agents\",\"states\":{${s%,}},\"health\":{${h%,}}}"
+}
+
+# Kills process $1 and everything under it (pgrep, where there is one).
+kill_tree() {
+	local c
+	for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done
+	kill "$1" 2>/dev/null
+}
+
+# Runs "$@" (e.g. an agent's _login) in the background for at most LOGIN_TIMEOUT s, so a hung CLI can't stall the
+# loop: its exit status, or 124 once it was killed with what it started.
+bounded() {
+	local pid n=0
+	"$@" &
+	pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		if [ $n -ge $((LOGIN_TIMEOUT * 10)) ]; then
+			kill_tree "$pid"
+			wait "$pid" 2>/dev/null
+			return 124
+		fi
+		sleep 0.1
+		n=$((n + 1))
+	done
+	wait "$pid"
+}
+
+# How agent $1's harness is doing, into HEALTH: online while it answers; crashed if it left traces after this watcher
+# saw it online (traces from before, e.g. a sandbox stopped under it, are offline); offline otherwise. Not logged in
+# = problem (unless crashed), checked once a `health` command asked for it, then on a change and every SAFETY s.
+health_of() {
+	local a=$1 v seen="seen_$1" want="login_want_$1" at="login_at_$1" ok="login_ok_$1" last="health_last_$1"
+	HEALTH=offline
+	v="st_$a"
+	[ "${!v:-}" = absent ] && return 0
+	"${a}_alive"
+	case $ALIVE in
+	up) HEALTH=online; printf -v "$seen" 1 ;;
+	left) [ "${!seen:-0}" = 1 ] && HEALTH=crashed ;;
+	esac
+	if [ "${!want:-0}" = 1 ] && declare -F "${a}_login" >/dev/null &&
+		{ [ "$HEALTH" != "${!last:-}" ] || [ -z "${!at:-}" ] || [ $((SECONDS - ${!at})) -ge "$SAFETY" ]; }; then
+		printf -v "$at" '%s' "$SECONDS"
+		bounded "${a}_login"
+		if [ $? = 1 ]; then printf -v "$ok" 0; else printf -v "$ok" 1; fi # logged in, or can't tell (failed, hung)
+	fi
+	printf -v "$last" '%s' "$HEALTH"
+	[ "${!ok:-1}" = 0 ] && [ $HEALTH != crashed ] && HEALTH=problem
+	return 0
 }
 
 # Probes every agent; reports if a state changed (or $1 = force).
@@ -74,6 +133,14 @@ probe_all() {
 		fi
 		changed=1
 	done
+	for a in $AGENTS; do
+		declare -F "${a}_alive" >/dev/null || continue
+		health_of "$a"
+		v="hl_$a"
+		[ "$HEALTH" = "${!v:-}" ] && continue
+		printf -v "$v" '%s' "$HEALTH"
+		changed=1
+	done
 	[ "$changed" = 1 ] && report
 }
 
@@ -91,6 +158,10 @@ handle() {
 	"cmd probe "*)
 		local a=${1#cmd probe }
 		declare -F "${a}_reset" >/dev/null && "${a}_reset"
+		force=1 ;;
+	"cmd health "*)
+		local a=${1#cmd health }
+		case " $AGENTS " in *" $a "*) printf -v "login_want_$a" 1 ;; esac
 		force=1 ;;
 	cmd*) ;;
 	"nudge "*) printf -v "nudge_${1#nudge }" 1 ;;

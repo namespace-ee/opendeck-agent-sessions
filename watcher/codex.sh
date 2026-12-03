@@ -29,3 +29,16 @@ codex_probe() {
 }
 
 codex_reset() { codex_up=0 codex_dead=0; }
+
+# The daemon, for the overview keys' health: up while it answers; a clean stop removes its socket, a crash leaves it
+# answering nothing (codex_dead): left.
+codex_alive() {
+	ALIVE=none
+	if [ "${st_codex:-}" = up ]; then ALIVE=up; elif [ $codex_dead = 1 ]; then ALIVE=left; fi
+}
+
+codex_login() {
+	case "$(codex login status </dev/null 2>&1)" in
+	*"Not logged in"*) return 1 ;;
+	esac
+}
