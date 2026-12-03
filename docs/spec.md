@@ -169,7 +169,9 @@ session you reactivate there (reply, open) is working again and takes a free ses
   grey = offline, blue = online; red background = crashed; yellow = problem (it answers but can't work as
   set up: not logged in). A one-colour icon (`currentColor`) is tinted; a coloured custom one keeps its
   colours while live, and is drawn grey (and dim on black) otherwise. The renderer nests the SVG with its
-  `viewBox` and strips scripts, handlers and external links.
+  `viewBox` and root paint attributes. `core/svg.ts` reads it for both the validation and the renderer, and
+  drops scripts, handlers, external links and url()s: a best-effort filter, not a sanitiser, safe enough
+  because a key image is shown as an image.
 - **Health** (the watcher's, per agent; reported only when it changes): the agent's harness, Claude's
   supervisor (`claude daemon`, on demand) or Codex's daemon. `online`: it runs (Claude:
   `daemon.status.json` names a live pid with the start time it recorded, read without forking; Codex: the

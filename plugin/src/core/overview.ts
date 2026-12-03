@@ -1,6 +1,7 @@
 // Overview keys: one key per target (a host's environment and one agent) that opens the agent's own overview of
 // its sessions there (`claude agents`, `codex agents`) and shows how its harness is doing. Pure: settings validation.
 import { originKey, type Origin } from "./types.ts";
+import { readSvg } from "./svg.ts";
 
 /** One overview key's own settings (OpenDeck keeps them with the key). Everything else is plugin-wide. */
 export interface OverviewSettings {
@@ -60,7 +61,7 @@ export function validateOverview(
 		else rejected.push("folder must be an absolute path, or empty for the home directory");
 	}
 	if ("icon" in v) {
-		if (v.icon === "" || (typeof v.icon === "string" && Buffer.byteLength(v.icon) <= ICON_MAX_BYTES && /<svg[\s>]/i.test(v.icon))) out.icon = v.icon;
+		if (v.icon === "" || (typeof v.icon === "string" && Buffer.byteLength(v.icon) <= ICON_MAX_BYTES && readSvg(v.icon))) out.icon = v.icon;
 		else rejected.push(`icon must be an SVG file of at most ${ICON_MAX_BYTES / 1024} KB, or empty for the agent's own`);
 	}
 	if (!localHostIds.includes(out.host)) out.folder = "";

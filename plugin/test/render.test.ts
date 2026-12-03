@@ -76,6 +76,16 @@ test("placeSvg: the root's paint attributes stay (stroke icons); external url()s
 	assert.match(placeSvg('<svg viewBox="0 0 9 9" fill="url(#g)"><path/></svg>', 0, 0, 10)!, /fill="url\(#g\)"/, "an internal reference stays");
 });
 
+test("placeSvg: also drops self-closing and unclosed scripts, href animations, @import and external url()s", () => {
+	const out = placeSvg(
+		'<svg viewBox="0 0 9 9"><style>@import url(http://evil/a.css); .a{fill:url(http://evil/p)} .b{fill:url(#g)}</style><script src="http://evil/s.js"/><animate attributeName="href" values="http://evil"/><set attributeName="xlink:href" to="x"/><path class="a" style="fill:url(https://evil/q)" d="M0 0"/><script>x()</svg>',
+		0, 0, 9,
+	)!;
+	assert.doesNotMatch(out, /evil|<script|<animate|<set|@import/);
+	assert.match(out, /url\(#g\)/, "internal references kept");
+	assert.match(out, /<path class="a"/);
+});
+
 test("text is escaped", () => {
 	assert.match(svg(renderOverview({ agent: "A<b>", label: "x&y" })), /x&#38;y.*A&#60;b&#62;/);
 });

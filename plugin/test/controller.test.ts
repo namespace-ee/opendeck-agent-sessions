@@ -740,6 +740,7 @@ test("overview key: a custom icon replaces the agent's; else the agent's own", a
 	assert.ok(r.svg("o1").includes("mine") && !r.svg("o1").includes("agent-own"));
 	const bad = r.c.setOverview("o1", { icon: "x".repeat(10) })!;
 	assert.match(bad.error!, /icon must be an SVG/);
+	assert.match(r.c.setOverview("o1", { icon: '<svg viewBox="0 0 9 9"><path/>' })!.error!, /icon must be an SVG/, "what can't be drawn isn't kept");
 	assert.match(r.c.setOverview("o1", { icon: `<svg>${"x".repeat(33 * 1024)}</svg>` })!.error!, /32 KB/);
 	r.c.setOverview("o1", { icon: "" });
 	assert.ok(r.svg("o1").includes("agent-own"), "reset to the agent's");

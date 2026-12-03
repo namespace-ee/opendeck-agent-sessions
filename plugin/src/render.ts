@@ -2,6 +2,7 @@
 // keys: environment, an icon and the agent, coloured by the agent's health.
 import type { KeyState } from "./core/types.ts";
 import type { AgentHealth } from "./core/watcher.ts";
+import { readSvg } from "./core/svg.ts";
 
 export interface KeyView {
 	state: KeyState | "empty";
@@ -100,29 +101,13 @@ const HEALTH: Record<AgentHealth, { bg: string; text: string; icon: string; live
 /** Icon box: centred between the top row (text ends ≈ y 32) and the bottom row (text starts ≈ y 121). */
 const ICON = { x: 40, y: 44, size: 64 };
 
-/** Root attributes the drawing inherits (a stroke icon's fill="none" stroke="currentColor" stroke-width="2"): kept on
- *  the nested <svg>, without a url() other than an internal #reference. */
-const PAINT = /(?:^|\s)(fill|fill-rule|fill-opacity|stroke|stroke-width|stroke-linecap|stroke-linejoin|stroke-miterlimit|stroke-dasharray|stroke-dashoffset|stroke-opacity|clip-rule|opacity)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-
-/** An SVG document placed in a box as a nested <svg>, at its own aspect ratio. Drops what has no business in a key
- *  image (scripts, event handlers, external references); undefined if it isn't an SVG. */
-export function placeSvg(svg: string, x: number, y: number, size: number): string | undefined {
-	const m = /<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg.replace(/<\?xml[^>]*\?>|<!DOCTYPE[^>]*>|<!--[\s\S]*?-->/g, "").trim());
-	if (!m) return undefined;
-	const attrs = m[1];
-	const num = (k: string) => Number(new RegExp(`(?:^|\\s)${k}\\s*=\\s*["']\\s*([\\d.]+)`).exec(attrs)?.[1]);
-	const viewBox = /\bviewBox\s*=\s*["']([^"']+)["']/.exec(attrs)?.[1] ?? (num("width") && num("height") ? `0 0 ${num("width")} ${num("height")}` : "0 0 24 24");
-	const body = m[2]
-		.replace(/<title>[\s\S]*?<\/title>/g, "")
-		.replace(/<(script|foreignObject)\b[\s\S]*?<\/\1>/gi, "")
-		.replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, "")
-		.replace(/\s(?:xlink:)?href\s*=\s*("(?!#)[^"]*"|'(?!#)[^']*')/gi, "");
-	const paint = [...attrs.matchAll(PAINT)]
-		.map((a) => [a[1], a[2] ?? a[3]])
-		.filter(([, v]) => !/url\(\s*(?!["']?#)/i.test(v))
-		.map(([k, v]) => ` ${k}="${esc(v)}"`)
-		.join("");
-	return `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="${esc(viewBox)}" preserveAspectRatio="xMidYMid meet"${paint}>${body}</svg>`;
+/** An SVG document (see core/svg.ts) placed in a box as a nested <svg>, at its own aspect ratio; undefined if it isn't
+ *  one. */
+export function placeSvg(doc: string, x: number, y: number, size: number): string | undefined {
+	const svg = readSvg(doc);
+	if (!svg) return undefined;
+	const paint = svg.paint.map(([k, v]) => ` ${k}="${esc(v)}"`).join("");
+	return `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="${esc(svg.viewBox)}" preserveAspectRatio="xMidYMid meet"${paint}>${svg.body}</svg>`;
 }
 
 export function renderOverview(v: OverviewView): string {
