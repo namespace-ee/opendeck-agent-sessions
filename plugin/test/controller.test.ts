@@ -784,6 +784,8 @@ test("overview key held: a sandbox host stops the sandbox ('stopping…' meanwhi
 	r.c.keyUp("o1");
 	await flush();
 	assert.equal(r.opened.length, 1, "release after a stop opens nothing");
+	await press(r, "o1");
+	assert.equal(r.opened.length, 1, "nor does a tap while it is stopping");
 	finish();
 	await flush();
 	assert.deepEqual(r.texts("o1"), ["[a]", "CLAUDE"]);

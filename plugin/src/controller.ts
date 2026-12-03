@@ -653,11 +653,15 @@ export class Controller {
 		const host = this.hostById.get(s.host);
 		const agent = this.agentById.get(s.agent);
 		if (!host || !agent) return this.d.log(`${targetKey(s)}: no adapter for this overview`);
+		// Being stopped: opening it now would race the stop (an exec can wake a sandbox that is going down).
+		if (this.stopping.has(targetKey(s))) return this.d.log(`${targetKey(s)}: stopping, not opened`);
 		const wk = overviewWindow(s);
 		await this.toWindow(wk, fresh, async () => {
 			const title = this.d.ui.windowTitle(host.label(s.env), agent.name, "agents");
 			if (!(await this.openWindow(wk, title, host.interactiveArgv(s.env, agent.overviewArgv()), s.folder || undefined))) {
 				this.d.log(`${targetKey(s)}: no overview window opened`);
+			} else if (this.stopping.has(targetKey(s))) {
+				this.closeWindow(wk); // a stop began while it opened: it goes too
 			}
 		});
 	}
