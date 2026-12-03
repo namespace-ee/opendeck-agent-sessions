@@ -2,7 +2,7 @@
 // through their interfaces: nothing here knows sbx, Claude, Codex, Konsole or KWin. Per environment: one
 // watcher (watcher/env.sh with every agent's fragment), plus a channel per stream agent while it is up.
 // While a session key is visible, hosts are followed and every running environment watched. Otherwise only what a
-// visible overview key counts is (its host, its environment, its agent); with neither, nothing runs.
+// visible overview key points at is (its host, its environment, its agent); with neither, nothing runs.
 import { assign, orderSlots, swapSlots, type SlotMap } from "./core/slots.ts";
 import { originKey, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
 import { isComplete, readOverview, targetKey, validateOverview, type OverviewSettings } from "./core/overview.ts";
@@ -150,17 +150,40 @@ const RESTART_BACKOFF_MS = 5_000;
 const CHANNEL_BACKOFF_MAX_MS = 5 * 60_000;
 const channelBackoffMs = (r: AgentRun): number => Math.min(RESTART_BACKOFF_MS * 2 ** Math.max(0, r.channelFailures - 1), CHANNEL_BACKOFF_MAX_MS);
 const ROUND_MS = 30_000;
-/** An overview key's window is kept among the session windows under this prefix and its target. */
-const OVERVIEW_WINDOW = "overview:";
-const isOverviewWindow = (k: string): boolean => k.startsWith(OVERVIEW_WINDOW);
+/** An overview key's window, in `windows` next to the session windows: its target's, shared by keys with that target. */
+const overviewWindow = (s: OverviewSettings): string => `overview:${targetKey(s)}`;
+
+/** A key of ours: a session key (which session it shows follows from where it is among them) or an overview key, with
+ *  its own settings. */
+type Key = KeyPos & ({ kind: "session" } | { kind: "overview"; settings: OverviewSettings });
+export type KeyKindId = Key["kind"];
+
+type Gesture = "tap" | "long" | "hold";
+
+/** What differs between kinds of key when pressed. Every key: `tap` on release, `long` once held longPressMs. With
+ *  `holdMs`, `hold` once held that long, and `long` then waits for the release (until then it may still become a hold). */
+interface KeyKind {
+	holdMs?: number;
+	/** Two keys of this kind held together swap what they show. */
+	chord: boolean;
+	press(context: string, g: Gesture): Promise<void>;
+}
+
+interface Press {
+	kind: KeyKind;
+	at: number;
+	timer: ReturnType<typeof setTimeout> | undefined;
+	holdTimer?: ReturnType<typeof setTimeout>;
+	long: boolean;
+	/** `hold` acted: the release does nothing. */
+	held?: boolean;
+	chord: boolean;
+}
 
 export class Controller {
-	private keys = new Map<string, KeyPos>();
-	/** Overview keys: context → their own settings. */
-	private overviews = new Map<string, OverviewSettings>();
-	/** Overview keys being pressed: a long press acts on release (the hold may go on to a stop). */
-	private overviewPresses = new Map<string, { long: boolean; stopped: boolean; timers: Array<ReturnType<typeof setTimeout>> }>();
-	/** Targets being stopped (their keys say so). */
+	private keys = new Map<string, Key>();
+	private readonly kinds: Record<KeyKindId, KeyKind>;
+	/** Overview targets being stopped (their keys say so). */
 	private stopping = new Set<string>();
 	/** Overview keys whose settings panel is open: hosts are followed so it can list their environments. */
 	private panels = new Set<string>();
@@ -176,7 +199,7 @@ export class Controller {
 	/** By `${host}/${env}`. */
 	private envs = new Map<string, Env>();
 	private drawn = new Map<string, string>();
-	private pressedAt = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> | undefined; long: boolean; chord: boolean }>();
+	private pressedAt = new Map<string, Press>();
 	private chord: { timer: ReturnType<typeof setTimeout> | undefined; fired: boolean } | undefined;
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private ready = false;
@@ -194,6 +217,11 @@ export class Controller {
 		this.hostById = new Map(d.hosts.map((h) => [h.id, h]));
 		this.agentById = new Map(d.agents.map((a) => [a.id, a]));
 		this.watcherRefreshMs = Math.max(1, Math.round((d.watcherRefreshMs ?? 180_000) / 1000)) * 1000;
+		this.kinds = {
+			session: { chord: true, press: (c, g) => this.sessionPress(c, g === "long") },
+			// Hold: stop its target. Long: a fresh window, as on a session key.
+			overview: { chord: false, holdMs: d.stopHoldMs ?? 3000, press: (c, g) => (g === "hold" ? this.stopTarget(c) : this.openOverview(c, g === "long")) },
+		};
 	}
 
 	/** Called once global settings arrive (or with {} if there are none). */
@@ -324,62 +352,55 @@ export class Controller {
 
 	// ── OpenDeck events ────────────────────────────────────────────────
 
-	keyAppeared(context: string, row: number, column: number): void {
-		this.keys.set(context, { context, row, column });
-		this.appeared(context);
-	}
-
-	keyDisappeared(context: string): void {
-		if (!this.keys.delete(context)) return;
-		this.disappeared(context);
-	}
-
-	/** An overview key; `stored` is its own settings as OpenDeck keeps them. */
-	overviewAppeared(context: string, stored: unknown): void {
-		this.overviews.set(context, readOverview(stored, this.hostIds(), this.agentIds()));
-		this.appeared(context);
-	}
-
-	overviewDisappeared(context: string): void {
-		if (!this.overviews.delete(context)) return;
-		this.panels.delete(context);
-		this.disappeared(context);
-	}
-
-	private appeared(context: string): void {
+	/** `stored`: the key's own settings as OpenDeck keeps them (overview keys). */
+	keyAppeared(context: string, row: number, column: number, kind: KeyKindId = "session", stored?: unknown): void {
+		const pos = { context, row, column };
+		this.keys.set(context, kind === "overview" ? { ...pos, kind, settings: readOverview(stored, this.hostIds(), this.agentIds()) } : { ...pos, kind });
 		this.drawn.delete(context);
 		this.reconcile();
 		this.update();
 		// A key dragged onto the deck kept the action icon although its image had been sent: OpenDeck can
 		// still be setting the new key up when the first setImage arrives. Send it once more shortly after.
 		setTimeout(() => {
-			if (!this.keys.has(context) && !this.overviews.has(context)) return;
+			if (!this.keys.has(context)) return;
 			this.drawn.delete(context);
 			this.update();
 		}, 500).unref?.();
 	}
 
-	private disappeared(context: string): void {
+	keyDisappeared(context: string): void {
+		if (!this.keys.delete(context)) return;
+		this.panels.delete(context);
 		this.drawn.delete(context);
 		this.reconcile();
 		this.update();
 	}
 
-	/** An overview key's settings, as OpenDeck sends them (didReceiveSettings: changed elsewhere, e.g. a copied key). */
-	overviewStored(context: string, stored: unknown): void {
-		if (!this.overviews.has(context)) return;
-		this.overviews.set(context, readOverview(stored, this.hostIds(), this.agentIds()));
+	/** A key's own settings, as OpenDeck sends them (didReceiveSettings: changed elsewhere, e.g. a copied key). */
+	keyStored(context: string, stored: unknown): void {
+		const k = this.keys.get(context);
+		if (k?.kind !== "overview") return;
+		k.settings = readOverview(stored, this.hostIds(), this.agentIds());
 		this.reconcile();
 		this.update();
 	}
 
+	private sessionKeys(): KeyPos[] {
+		return [...this.keys.values()].filter((k) => k.kind === "session");
+	}
+
+	private overviewKeys(): Array<[string, OverviewSettings]> {
+		return [...this.keys].flatMap(([c, k]) => (k.kind === "overview" ? [[c, k.settings] as [string, OverviewSettings]] : []));
+	}
+
 	/** From an overview key's settings panel: applies what is valid at once and stores it with the key. */
 	setOverview(context: string, input: unknown): { settings: OverviewSettings; error?: string } | undefined {
-		const cur = this.overviews.get(context);
-		if (!cur) return undefined;
+		const k = this.keys.get(context);
+		if (k?.kind !== "overview") return undefined;
+		const cur = k.settings;
 		const { settings, rejected } = validateOverview(input, cur, this.hostIds(), this.agentIds());
 		if (JSON.stringify(settings) !== JSON.stringify(cur)) {
-			this.overviews.set(context, settings);
+			k.settings = settings;
 			this.d.setKeySettings(context, settings);
 			this.d.log(`overview key: ${targetKey(settings)}${settings.count ? ", counted" : ""}${settings.folder ? ` in ${settings.folder}` : ""}`);
 			this.reconcile();
@@ -388,13 +409,15 @@ export class Controller {
 		return { settings, error: rejected.length ? rejected.join("; ") : undefined };
 	}
 
+	/** An overview key's own settings; undefined for any other key. */
 	getOverview(context: string): OverviewSettings | undefined {
-		return this.overviews.get(context);
+		const k = this.keys.get(context);
+		return k?.kind === "overview" ? k.settings : undefined;
 	}
 
-	/** An overview key's settings panel opened or closed: while one is open, enabled hosts are followed for its list. */
-	overviewPanel(context: string, open: boolean): void {
-		if (open ? !this.overviews.has(context) : !this.panels.has(context)) return;
+	/** A key's settings panel opened or closed. While an overview key's is open, enabled hosts are followed for its list. */
+	keyPanel(context: string, open: boolean): void {
+		if (open ? !this.getOverview(context) : !this.panels.has(context)) return;
 		if (open) this.panels.add(context);
 		else this.panels.delete(context);
 		this.reconcile();
@@ -420,21 +443,18 @@ export class Controller {
 
 	/** Overview keys' targets we can follow: each is watched while its key is visible, for its state. */
 	private targets(): OverviewSettings[] {
-		return [...this.overviews.values()].filter((s) => isComplete(s) && this.hostById.has(s.host) && this.agentById.has(s.agent) && this.isEnabled(s.host));
+		return this.overviewKeys()
+			.map(([, s]) => s)
+			.filter((s) => isComplete(s) && this.hostById.has(s.host) && this.agentById.has(s.agent) && this.isEnabled(s.host));
 	}
 
-	private wantsHost(h: HostAdapter): boolean {
-		return this.isEnabled(h.id) && (this.keys.size > 0 || this.panels.size > 0 || this.targets().some((s) => s.host === h.id));
-	}
-
-	private wantsEnv(env: Env): boolean {
-		if (!this.isEnabled(env.host.id)) return false;
-		return this.keys.size > 0 || this.targets().some((s) => s.host === env.host.id && s.env === env.info.name);
-	}
-
-	private wantsAgent(env: Env, agent: string): boolean {
-		if (!this.isEnabled(env.host.id)) return false;
-		return this.keys.size > 0 || this.targets().some((s) => s.host === env.host.id && s.env === env.info.name && s.agent === agent);
+	/** Whether the visible keys need this host followed, this environment of it watched, or this agent's channel open
+	 *  there: anything on an enabled host while a session key is visible; otherwise only overview keys' targets, and
+	 *  hosts while an overview key's panel lists their environments. */
+	private wants(host: string, env?: string, agent?: string): boolean {
+		if (!this.isEnabled(host)) return false;
+		if (this.sessionKeys().length > 0 || (env === undefined && this.panels.size > 0)) return true;
+		return this.targets().some((s) => s.host === host && (env === undefined || s.env === env) && (agent === undefined || s.agent === agent));
 	}
 
 	/** Brings what runs in line with what the visible keys want: follows or lets go of hosts, stops watchers and
@@ -442,7 +462,7 @@ export class Controller {
 	 *  open panels or hosts change; never on a timer. */
 	private reconcile(): void {
 		if (!this.ready) return;
-		const note = this.keys.size > 0 ? "all" : this.targets().map(targetKey).sort().join(", ");
+		const note = this.sessionKeys().length > 0 ? "all" : this.targets().map(targetKey).sort().join(", ");
 		if (note !== this.interestNote) {
 			if (note === "all") this.d.log("a key is visible: watching");
 			else if (note) this.d.log(`watching for overview keys: ${note}`);
@@ -450,29 +470,32 @@ export class Controller {
 			this.interestNote = note;
 		}
 		for (const h of this.d.hosts) {
-			if (this.wantsHost(h)) this.watchHost(h);
+			if (this.wants(h.id)) this.watchHost(h);
 			else this.unfollowHost(h);
 		}
 		for (const env of this.envs.values()) {
-			if (!this.wantsEnv(env)) {
+			if (!this.wants(env.host.id, env.info.name)) {
 				if (env.watcher || env.agents.some((r) => r.channel)) this.stopEnv(env);
 				continue;
 			}
-			for (const r of env.agents) if (!this.wantsAgent(env, r.agent.id)) this.closeChannel(r);
+			for (const r of env.agents) if (!this.wants(env.host.id, env.info.name, r.agent.id)) this.closeChannel(r);
 			this.askHealth(env);
 		}
 		void this.tick();
 	}
 
-	// Presses. One key: short press on release, long press once held for longPressMs.
-	// Two keys held together (the second going down before the first's long press fired): both single
+	// Presses. One key: tap on release, long press once held for longPressMs; a kind of key with a hold stage acts on
+	// that once held for its holdMs, and its long press waits for the release (see KeyKind).
+	// Two keys of a chord kind held together (the second going down before the first's long press fired): both single
 	// actions are cancelled; if both are still held longPressMs after the second went down, the two keys
 	// swap their sessions (user decision; an exception to "a shown session never moves"). Released
 	// earlier, or a third key: nothing happens.
 	keyDown(context: string): void {
-		if (this.overviews.has(context)) return this.overviewDown(context);
-		const held = [...this.pressedAt.entries()];
-		const entry = { at: this.d.now(), timer: undefined as ReturnType<typeof setTimeout> | undefined, long: false, chord: false };
+		const key = this.keys.get(context);
+		if (!key) return;
+		const kind = this.kinds[key.kind];
+		const held = kind.chord ? this.chordHeld() : [];
+		const entry: Press = { kind, at: this.d.now(), timer: undefined, long: false, chord: false };
 		this.pressedAt.set(context, entry);
 
 		if (held.length === 1 && !held[0][1].long && !this.chord) {
@@ -501,26 +524,40 @@ export class Controller {
 		entry.timer = setTimeout(() => {
 			if (this.pressedAt.get(context) !== entry || entry.chord) return;
 			entry.long = true;
-			void this.longPress(context);
+			if (!kind.holdMs) void kind.press(context, "long");
 		}, this.settings.longPressMs);
+		if (kind.holdMs) {
+			entry.holdTimer = setTimeout(() => {
+				if (this.pressedAt.get(context) !== entry) return;
+				entry.held = true;
+				void kind.press(context, "hold");
+			}, kind.holdMs);
+		}
 	}
 
 	keyUp(context: string): void {
-		if (this.overviewPresses.has(context)) return this.overviewUp(context);
 		const p = this.pressedAt.get(context);
 		this.pressedAt.delete(context);
 		if (!p) return;
 		clearTimeout(p.timer);
+		clearTimeout(p.holdTimer);
 		if (p.chord) {
 			if (this.chord && !this.chord.fired) clearTimeout(this.chord.timer); // released before the swap
-			if (this.pressedAt.size === 0) this.chord = undefined;
+			if (this.chordHeld().length === 0) this.chord = undefined;
 			return;
 		}
-		if (!p.long) void this.shortPress(context);
+		if (p.held) return;
+		if (!p.long) void p.kind.press(context, "tap");
+		else if (p.kind.holdMs) void p.kind.press(context, "long"); // it waited for the release
+	}
+
+	/** Keys being held that can form a chord. */
+	private chordHeld(): Array<[string, Press]> {
+		return [...this.pressedAt.entries()].filter(([, p]) => p.kind.chord);
 	}
 
 	private swapKeys(a: string, b: string): void {
-		const ordered = orderSlots([...this.keys.values()]);
+		const ordered = orderSlots(this.sessionKeys());
 		const ia = ordered.findIndex((k) => k.context === a);
 		const ib = ordered.findIndex((k) => k.context === b);
 		if (ia < 0 || ib < 0) return;
@@ -533,19 +570,15 @@ export class Controller {
 	// ── presses ────────────────────────────────────────────────────────
 
 	private sessionAt(context: string): [string, SlotMap[string]] | undefined {
-		const idx = orderSlots([...this.keys.values()]).findIndex((k) => k.context === context);
+		const idx = orderSlots(this.sessionKeys()).findIndex((k) => k.context === context);
 		if (idx < 0) return undefined;
 		return Object.entries(this.slots).find(([, e]) => e.slot === idx);
 	}
 
-	private async shortPress(context: string): Promise<void> {
+	/** Session key: focus its session's window, or open one (`fresh`, a long press: close that window first). */
+	private async sessionPress(context: string, fresh: boolean): Promise<void> {
 		const hit = this.sessionAt(context);
-		if (hit) await this.toWindow(hit[0], false, () => this.open(hit[0]));
-	}
-
-	private async longPress(context: string): Promise<void> {
-		const hit = this.sessionAt(context);
-		if (hit) await this.toWindow(hit[0], true, () => this.open(hit[0]));
+		if (hit) await this.toWindow(hit[0], fresh, () => this.open(hit[0]));
 	}
 
 	/** A key's window, by its key in `windows`: focus it if it is open, else (or `fresh`: after closing it) open one. */
@@ -554,8 +587,7 @@ export class Controller {
 		const ref = this.windows[wk];
 		if (this.d.ui.isOpen(ref)) {
 			if (fresh) {
-				this.d.ui.close(ref);
-				this.windowShown.delete(wk);
+				this.closeWindow(wk);
 			} else {
 				try {
 					return await this.d.ui.focus(ref);
@@ -565,6 +597,14 @@ export class Controller {
 			}
 		}
 		await open();
+	}
+
+	/** Closes `wk`'s window, if open, and forgets it. */
+	private closeWindow(wk: string): void {
+		const ref = this.windows[wk];
+		if (this.d.ui.isOpen(ref)) this.d.ui.close(ref);
+		delete this.windows[wk];
+		this.windowShown.delete(wk);
 	}
 
 	/** Opens a UI terminal for `wk` and keeps its handle; false if none opened. */
@@ -604,37 +644,16 @@ export class Controller {
 		}
 	}
 
-	// Overview key presses: short = focus its window or open one; long (released after longPressMs) = a fresh window,
-	// as on a session key; held stopHoldMs = stop its target. Not part of two-key chords.
-	private overviewDown(context: string): void {
-		const p = { long: false, stopped: false, timers: [] as Array<ReturnType<typeof setTimeout>> };
-		p.timers.push(setTimeout(() => (p.long = true), this.settings.longPressMs));
-		p.timers.push(
-			setTimeout(() => {
-				p.stopped = true;
-				void this.stopTarget(context);
-			}, this.d.stopHoldMs ?? 3000),
-		);
-		this.overviewPresses.set(context, p);
-	}
-
-	private overviewUp(context: string): void {
-		const p = this.overviewPresses.get(context)!;
-		this.overviewPresses.delete(context);
-		for (const t of p.timers) clearTimeout(t);
-		if (!p.stopped) void this.openOverview(context, p.long);
-	}
-
 	/** Overview key: focus its target's window, or open the agent's overview there (`fresh`: close that window first).
 	 *  The host's interactive wrapper starts a stopped sandbox; the overview starts the agent's harness. A host turned
 	 *  off in the settings only stops the state: the key still opens what it is set to. */
 	private async openOverview(context: string, fresh: boolean): Promise<void> {
-		const s = this.overviews.get(context);
+		const s = this.getOverview(context);
 		if (!s || !isComplete(s)) return;
 		const host = this.hostById.get(s.host);
 		const agent = this.agentById.get(s.agent);
 		if (!host || !agent) return this.d.log(`${targetKey(s)}: no adapter for this overview`);
-		const wk = OVERVIEW_WINDOW + targetKey(s);
+		const wk = overviewWindow(s);
 		await this.toWindow(wk, fresh, async () => {
 			const title = this.d.ui.windowTitle(host.label(s.env), agent.name, "agents");
 			if (!(await this.openWindow(wk, title, host.interactiveArgv(s.env, agent.overviewArgv()), s.folder || undefined))) {
@@ -643,10 +662,10 @@ export class Controller {
 		});
 	}
 
-	/** Held stopHoldMs: closes the target's window, then stops the sandbox (host.stop), or where the host can't stop
+	/** Overview key held: closes the target's window, then stops the sandbox (host.stop), or where the host can't stop
 	 *  its environment (this computer), only the agent's harness. Nothing starts again until a press. */
 	private async stopTarget(context: string): Promise<void> {
-		const s = this.overviews.get(context);
+		const s = this.getOverview(context);
 		if (!s || !isComplete(s)) return;
 		const host = this.hostById.get(s.host);
 		const agent = this.agentById.get(s.agent);
@@ -654,16 +673,14 @@ export class Controller {
 		if (!host || !agent || this.stopping.has(tk)) return;
 		this.stopping.add(tk);
 		this.update();
-		const wk = OVERVIEW_WINDOW + tk;
-		if (this.d.ui.isOpen(this.windows[wk])) this.d.ui.close(this.windows[wk]);
-		delete this.windows[wk];
+		this.closeWindow(overviewWindow(s));
 		try {
 			if (host.stop) {
 				this.d.log(`${tk}: stopping ${host.label(s.env)}`);
 				await host.stop(s.env);
 			} else {
 				this.d.log(`${tk}: stopping ${agent.name}: ${agent.stopArgv().join(" ")}`);
-				await this.runIn(host, s.env, agent.stopArgv());
+				await host.exec(s.env, agent.stopArgv());
 			}
 			this.d.log(`${tk}: stopped`);
 		} catch (err) {
@@ -675,30 +692,13 @@ export class Controller {
 		}
 	}
 
-	/** Runs a short command in an environment; rejects on a non-zero exit, or after 30 s. */
-	private runIn(host: HostAdapter, env: string, argv: string[]): Promise<void> {
-		return new Promise((resolve, reject) => {
-			const p = host.spawn(env, argv);
-			p.stdout.resume();
-			p.stdin.end();
-			const timer = setTimeout(() => {
-				p.stop();
-				reject(new Error(`${argv.join(" ")}: no answer in 30 s`));
-			}, 30_000);
-			p.onExit((code) => {
-				clearTimeout(timer);
-				if (code === 0) resolve();
-				else reject(new Error(`${argv.join(" ")} exited ${code}`));
-			});
-		});
-	}
-
-	/** Forgets overview windows that are gone (after the UI's refresh), so the handles don't pile up. */
-	private pruneOverviewWindows(): void {
+	/** Forgets windows found closed after the UI's refresh, so the handles don't pile up. */
+	private pruneWindows(): void {
 		let changed = false;
 		for (const [wk, ref] of Object.entries(this.windows)) {
-			if (!isOverviewWindow(wk) || this.opening.has(wk) || this.d.ui.isOpen(ref)) continue;
+			if (this.opening.has(wk) || this.d.ui.isOpen(ref)) continue;
 			delete this.windows[wk];
+			this.windowShown.delete(wk);
 			changed = true;
 		}
 		if (changed) this.save();
@@ -755,7 +755,7 @@ export class Controller {
 			() => true,
 			(err) => (this.d.log(`window refresh failed: ${String(err)}`), false),
 		);
-		if (refreshed) this.pruneOverviewWindows();
+		if (refreshed) this.pruneWindows();
 		await Promise.all([...this.envs.values()].map((e) => this.keepWatched(e)));
 		this.update();
 	}
@@ -773,7 +773,7 @@ export class Controller {
 			}
 		}
 		// Not running (stopped, unknown): start nothing (an exec would wake it), stop nothing (its execs end with it).
-		if (!this.wantsEnv(env) || env.info.status !== "running") return;
+		if (!this.wants(env.host.id, env.info.name) || env.info.status !== "running") return;
 		if (!env.watcher && (env.watcherExitedAt === null || now - env.watcherExitedAt >= RESTART_BACKOFF_MS)) await this.startWatcher(env);
 		for (const r of env.agents) this.openChannel(env, r);
 	}
@@ -805,7 +805,10 @@ export class Controller {
 		for (const info of list) {
 			const k = `${host.id}/${info.name}`;
 			seen.add(k);
-			const env: Env = this.envs.get(k) ?? {
+			const prev = this.envs.get(k);
+			// No longer running: its agents' health is no longer known (its watcher ends with it, a moment later).
+			if (prev?.info.status === "running" && info.status !== "running") for (const r of prev.agents) r.health = undefined;
+			const env: Env = prev ?? {
 				host,
 				info,
 				watcherExitedAt: null,
@@ -842,7 +845,7 @@ export class Controller {
 			env.watcherExitedAt = this.d.now(); // try again after the backoff
 			return;
 		}
-		if (!this.current(env) || env.watcher || !this.wantsEnv(env) || env.info.status !== "running") return; // changed while it waited
+		if (!this.current(env) || env.watcher || !this.wants(env.host.id, env.info.name) || env.info.status !== "running") return; // changed while it waited
 		const argv = ["env", `DECK_AGENTS=${this.d.agents.map((a) => a.id).join(" ")}`, `DECK_REFRESH=${this.watcherRefreshMs / 1000}`, "bash", `${dir}/env.sh`];
 		this.d.log(`${envKey(env)}: starting watcher`);
 		const w: Watcher = { proc: env.host.spawn(env.info.name, argv), stopping: false, lastLineAt: this.d.now(), health: new Set() };
@@ -935,7 +938,7 @@ export class Controller {
 	/** Opens a stream agent's channel if its watcher reports it up and none is open (after a backoff if one ended). */
 	private openChannel(env: Env, r: AgentRun): void {
 		const agent = r.agent;
-		if (agent.kind !== "stream" || !this.current(env) || !env.watcher || r.state !== "up" || r.channel || !this.wantsAgent(env, agent.id)) return;
+		if (agent.kind !== "stream" || !this.current(env) || !env.watcher || r.state !== "up" || r.channel || !this.wants(env.host.id, env.info.name, agent.id)) return;
 		const now = this.d.now();
 		if (r.channelExitedAt !== null && now - r.channelExitedAt < channelBackoffMs(r)) return;
 		this.d.log(`${r.key}: opening channel`);
@@ -1002,11 +1005,10 @@ export class Controller {
 				for (const s of r.sessions) sessions.push({ ...s, host: env.host.id, env: env.info.name, agent: r.agent.id });
 			}
 		}
-		const ordered = orderSlots([...this.keys.values()]);
+		const ordered = orderSlots(this.sessionKeys());
 		const { slots } = assign({ prev: this.slots, sessions, online, slotCount: ordered.length, now, timeoutMs: this.settings.timeoutMinutes * 60_000 });
 		const changed = JSON.stringify(slots) !== JSON.stringify(this.slots);
 		this.slots = slots;
-		for (const wk of Object.keys(this.windows)) if (!isOverviewWindow(wk) && !(wk in slots)) delete this.windows[wk];
 		const bySlot = new Map(Object.values(slots).filter((e) => e.slot !== null).map((e) => [e.slot as number, e]));
 		ordered.forEach((k, i) => {
 			const e = bySlot.get(i);
@@ -1017,7 +1019,7 @@ export class Controller {
 				this.d.setImage(k.context, img);
 			}
 		});
-		for (const [context, s] of this.overviews) {
+		for (const [context, s] of this.overviewKeys()) {
 			const agent = this.agentById.get(s.agent);
 			const view: OverviewView = isComplete(s) && agent ? this.overviewView(s, agent) : {};
 			const img = renderOverview(view);
@@ -1031,11 +1033,10 @@ export class Controller {
 	}
 
 	/** An overview key's look: where, its icon (the key's own, else the agent's), the agent's health as its watcher last
-	 *  reported it (offline while that isn't current: host off, environment not running, no watcher), and the number
-	 *  of sessions if asked for and the agent is online. */
+	 *  reported it (none, so offline, while it isn't watched or its environment isn't running), and the number of
+	 *  sessions if asked for and the agent is online. */
 	private overviewView(s: OverviewSettings, agent: AgentAdapter): OverviewView {
-		const env = this.isEnabled(s.host) ? this.envs.get(`${s.host}/${s.env}`) : undefined;
-		const r = env?.info.status === "running" && env.watcher ? env.agents.find((a) => a.agent.id === s.agent) : undefined;
+		const r = this.envs.get(`${s.host}/${s.env}`)?.agents.find((a) => a.agent.id === s.agent);
 		const health: AgentHealth = r?.health ?? "offline";
 		return {
 			label: this.label(s.host, s.env),

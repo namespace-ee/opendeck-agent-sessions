@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OpenDeckClient, parseLaunchArgs } from "./opendeck.ts";
-import { Controller, type Persisted } from "./controller.ts";
+import { Controller, type KeyKindId, type Persisted } from "./controller.ts";
 import { SbxHost } from "./hosts/sbx.ts";
 import { LocalHost, localPath } from "./hosts/local.ts";
 import type { HostAdapter } from "./hosts/host.ts";
@@ -25,6 +25,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pluginId = args.pluginUUID.replace(/\.sdPlugin$/, "");
 const actionUUID = pluginId + ACTION_SUFFIX;
 const overviewUUID = pluginId + OVERVIEW_SUFFIX;
+/** Our actions, by the kind of key they are. */
+const kinds: Record<string, KeyKindId> = { [actionUUID]: "session", [overviewUUID]: "overview" };
 
 // Composition root: one UI, the hosts, the agents. Each is replaceable on its own.
 // Each can be turned off in the settings panel.
@@ -86,7 +88,7 @@ const controller = new Controller({
 /** The settings panel's view: settings (hosts on/off included), and the hosts and terminals it can offer. An
  *  overview key's panel also gets the key's own settings and what it can point at. */
 function toPanel(action: string, context: string, extra: { saved?: boolean; error?: string } = {}): void {
-	const key = action === overviewUUID ? controller.getOverview(context) : undefined;
+	const key = controller.getOverview(context);
 	client.sendToPropertyInspector(action, context, {
 		type: "settings",
 		settings: controller.getSettings(),
@@ -106,19 +108,18 @@ client.on((e) => {
 		}
 		return;
 	}
-	if ((e.action !== actionUUID && e.action !== overviewUUID) || !e.context) return;
-	const overview = e.action === overviewUUID;
+	if (!e.action || !e.context) return;
+	const kind = kinds[e.action];
+	if (!kind) return;
 	switch (e.event) {
 		case "willAppear":
-			if (overview) controller.overviewAppeared(e.context, e.payload?.settings);
-			else if (e.payload?.coordinates) controller.keyAppeared(e.context, e.payload.coordinates.row, e.payload.coordinates.column);
+			if (e.payload?.coordinates) controller.keyAppeared(e.context, e.payload.coordinates.row, e.payload.coordinates.column, kind, e.payload.settings);
 			break;
 		case "willDisappear":
-			if (overview) controller.overviewDisappeared(e.context);
-			else controller.keyDisappeared(e.context);
+			controller.keyDisappeared(e.context);
 			break;
 		case "didReceiveSettings":
-			if (overview) controller.overviewStored(e.context, e.payload?.settings);
+			controller.keyStored(e.context, e.payload?.settings);
 			break;
 		case "keyDown":
 			controller.keyDown(e.context);
@@ -127,18 +128,18 @@ client.on((e) => {
 			controller.keyUp(e.context);
 			break;
 		case "propertyInspectorDidAppear":
-			if (overview) controller.overviewPanel(e.context, true);
+			controller.keyPanel(e.context, true);
 			toPanel(e.action, e.context);
 			break;
 		case "propertyInspectorDidDisappear":
-			if (overview) controller.overviewPanel(e.context, false);
+			controller.keyPanel(e.context, false);
 			break;
 		case "sendToPlugin": {
 			const p = (e.payload ?? {}) as { type?: string; settings?: unknown; key?: unknown };
 			if (p.type === "set") {
 				const r = controller.updateSettings(p.settings);
 				toPanel(e.action, e.context, { saved: !r.error, error: r.error });
-			} else if (p.type === "setKey" && overview) {
+			} else if (p.type === "setKey") {
 				const r = controller.setOverview(e.context, p.key);
 				toPanel(e.action, e.context, { saved: !!r && !r.error, error: r?.error });
 			} else if (p.type === "get") {

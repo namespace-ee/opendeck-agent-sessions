@@ -3,7 +3,7 @@
 // liveness the controller tracks by heartbeat.
 import { createInterface } from "node:readline";
 import { SbxLifecycle } from "../core/sbx.ts";
-import { run, runBytes, spawnProc, tiedArgv, type Proc } from "../sys/proc.ts";
+import { run, runBytes, runOk, spawnProc, tiedArgv, type Proc } from "../sys/proc.ts";
 import type { EnvInfo, HostAdapter } from "./host.ts";
 
 /** Where the watcher's scripts live in a sandbox, relative to its $HOME. */
@@ -100,9 +100,12 @@ export class SbxHost implements HostAdapter {
 		return [this.sbx, "exec", "-it", env, ...argv];
 	}
 
+	exec(env: string, argv: string[]): Promise<void> {
+		return runOk([this.sbx, "exec", env, ...argv], { timeoutSec: 30, killAfterSec: 5 });
+	}
+
 	/** `sbx stop`: the sandbox stops at once, with every exec into it (watcher, channels, windows). */
-	async stop(env: string): Promise<void> {
-		const r = await run([this.sbx, "stop", env], { timeoutSec: 60, killAfterSec: 5 });
-		if (r.code !== 0) throw new Error(`sbx stop ${env} failed (${r.code}): ${r.stderr.trim().slice(0, 200)}`);
+	stop(env: string): Promise<void> {
+		return runOk([this.sbx, "stop", env], { timeoutSec: 60, killAfterSec: 5 });
 	}
 }

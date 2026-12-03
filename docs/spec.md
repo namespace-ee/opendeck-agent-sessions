@@ -137,7 +137,8 @@ Slots are sticky: the sort decides where a new session lands and never moves one
 ## Key press and windows
 
 One Konsole window per session, tracked by PID plus process start time, so a reused PID is never taken
-for it. A long press is the escape hatch when a window has drifted.
+for it. A long press is the escape hatch when a window has drifted. A window's handle is kept (in the global
+settings) until the UI's refresh finds the window closed.
 
 - **Short press:** if the window lives, a one-shot KWin script sets `workspace.activeWindow` to the
   window with that `pid`. Otherwise open `konsole --separate -p tabtitle=… -e sbx exec -it <sandbox>
@@ -184,12 +185,11 @@ session you reactivate there (reply, open) is working again and takes a free ses
   `codex agents` (daemon mode without `--remote`: it starts the daemon, which then stays up, so the watcher
   reports Codex up). In the folder, if set, else home.
 - **Window:** one per target, in the same window map as the session windows (`windows`, key
-  `overview:<host>/<env>/<agent>`), through the same focus-or-open path. Handles of windows found closed
-  after the UI's refresh are dropped.
-- **Presses:** short: focus the window, else open it. Long (held `longPressMs`, acts on release): close it
-  and open a fresh one. Held 3 s: the key says `stopping…`, closes the window, and stops the target: the
+  `overview:<host>/<env>/<agent>`), through the same focus-or-open path.
+- **Presses:** the session keys' gestures with one more stage. Short: focus the window, else open it. Long
+  (held `longPressMs`; acts on release, as the hold may still follow): close it and open a fresh one. Held 3 s: the key says `stopping…`, closes the window, and stops the target: the
   host's `stop` (sbx: `sbx stop <sandbox>`, which ends everything in it), or where the host can't stop its
-  environment (this computer) only the agent's harness (`stopArgv()`: `claude daemon stop --any`, as plain
+  environment (this computer) only the agent's harness (the host's `exec` of `stopArgv()`: `claude daemon stop --any`, as plain
   `daemon stop` refuses an on-demand supervisor; `codex app-server daemon stop`). Releasing after that opens
   nothing; nothing restarts until a press. Overview keys take no part in two-key swaps.
 - **Bubble:** the number of sessions the agent knows there (the same snapshot the session keys use), only

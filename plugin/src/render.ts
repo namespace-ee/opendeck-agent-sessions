@@ -44,20 +44,32 @@ export function wrap(text: string, width: number, lines: number): string[] {
 	return out;
 }
 
+// The parts every key is drawn from. Sizes are for 144 px; most keys show 72–96 px, so text is drawn about a third
+// larger than it reads. `fill`: a colour of its own, else the key's text colour.
+const fillAttr = (fill?: string) => (fill ? ` fill="${fill}"` : "");
+const background = (fill: string, rounded = true) => `<rect width="144" height="144"${rounded ? ` rx="16"` : ""} fill="${fill}"/>`;
+/** Top row: where (the environment's label). */
+const topRow = (text: string, fill?: string) => `<text x="72" y="27" font-size="19" font-weight="600" opacity="0.85"${fillAttr(fill)}>${esc(wrap(text, 12, 1)[0] ?? "")}</text>`;
+/** A line of the middle (a session's name), at `y`. */
+const middleLine = (text: string, y: number, fill?: string) => `<text x="72" y="${y}" font-size="21"${fillAttr(fill)}>${esc(text)}</text>`;
+/** Bottom row: the session's state, or the agent. */
+const bottomRow = (text: string, fill?: string) => `<text x="72" y="134" font-size="18" font-weight="700"${fillAttr(fill)}>${esc(wrap(text, 13, 1)[0] ?? "")}</text>`;
+const toImage = (parts: string[], fill?: string) => {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><g font-family="sans-serif" text-anchor="middle"${fillAttr(fill)}>${parts.join("")}</g></svg>`;
+	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+};
+
 export function renderKey(v: KeyView): string {
 	const st = STYLE[v.state];
 	// Empty: a full square, no rounded corners, so nothing but black reaches the key.
-	const parts: string[] = [v.state === "empty" ? `<rect width="144" height="144" fill="${st.bg}"/>` : `<rect width="144" height="144" rx="16" fill="${st.bg}"/>`];
+	const parts: string[] = [background(st.bg, v.state !== "empty")];
 	if (v.state !== "empty") {
-		// Sizes are for 144 px; most keys show 72–96 px, so text is drawn about a third larger than it reads.
-		parts.push(`<text x="72" y="27" font-size="19" font-weight="600" opacity="0.85">${esc(wrap(v.label ?? "", 12, 1)[0] ?? "")}</text>`);
-		wrap(v.name ?? "", 11, 3).forEach((line, i) => parts.push(`<text x="72" y="${58 + i * 24}" font-size="21">${esc(line)}</text>`));
-		parts.push(`<text x="72" y="134" font-size="18" font-weight="700">${esc(st.label)}</text>`);
+		parts.push(topRow(v.label ?? ""));
+		wrap(v.name ?? "", 11, 3).forEach((line, i) => parts.push(middleLine(line, 58 + i * 24)));
+		parts.push(bottomRow(st.label));
 	}
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><g font-family="sans-serif" text-anchor="middle" fill="${st.fg}">${parts.join("")}</g></svg>`;
-	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+	return toImage(parts, st.fg);
 }
-
 
 /** An overview key: where (top row), an icon, and which agent (bottom row). Black unless something is wrong; it never
  *  mirrors its sessions' states. */
@@ -106,15 +118,15 @@ export function placeSvg(svg: string, x: number, y: number, size: number): strin
 
 export function renderOverview(v: OverviewView): string {
 	const h = HEALTH[v.health ?? "offline"];
-	const parts = [`<rect width="144" height="144" rx="16" fill="${h.bg}"/>`];
+	const parts = [background(h.bg)];
 	const icon = v.icon ? placeSvg(v.icon, ICON.x, ICON.y, ICON.size) : undefined;
 	if (v.label === undefined) {
 		// In the session name's font, in offline's grey.
-		parts.push(`<text x="72" y="70" font-size="21" fill="${STYLE.offline.fg}">set up</text>`, `<text x="72" y="94" font-size="21" fill="${STYLE.offline.fg}">in settings</text>`);
+		parts.push(middleLine("set up", 70, STYLE.offline.fg), middleLine("in settings", 94, STYLE.offline.fg));
 	} else {
 		// Rows as on a session key: where on top, which agent at the bottom; the icon between them. currentColor is the
 		// health colour; a coloured icon is drawn in grey while the agent doesn't answer.
-		parts.push(`<text x="72" y="27" font-size="19" font-weight="600" opacity="0.85" fill="${h.text}">${esc(wrap(v.label, 12, 1)[0] ?? "")}</text>`);
+		parts.push(topRow(v.label, h.text));
 		// A single-colour icon (drawn in currentColor) is simply tinted. A coloured one keeps its colours while the agent
 		// answers; otherwise it goes grey, and dim on black so it reads as off.
 		if (icon) {
@@ -123,13 +135,12 @@ export function renderOverview(v: OverviewView): string {
 			if (grey) parts.push(`<defs><filter id="ov-grey"><feColorMatrix type="saturate" values="0"/></filter></defs>`);
 			parts.push(`<g color="${h.icon}" fill="${h.icon}"${grey}>${icon}</g>`);
 		}
-		parts.push(`<text x="72" y="134" font-size="18" font-weight="700" fill="${h.text}">${esc(wrap(v.note ?? v.agent ?? "", 13, 1)[0] ?? "")}</text>`);
+		parts.push(bottomRow(v.note ?? v.agent ?? "", h.text));
 		if (v.count !== undefined) {
 			const n = v.count > 99 ? "99+" : String(v.count);
 			parts.push(`<circle cx="108" cy="48" r="17" fill="${STYLE.offline.bg}" stroke="${h.bg}" stroke-width="3"/>`);
 			parts.push(`<text x="108" y="${n.length > 2 ? 53 : 55}" font-size="${n.length > 2 ? 14 : 19}" font-weight="700" fill="${STYLE.working.fg}">${n}</text>`);
 		}
 	}
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><g font-family="sans-serif" text-anchor="middle">${parts.join("")}</g></svg>`;
-	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+	return toImage(parts);
 }

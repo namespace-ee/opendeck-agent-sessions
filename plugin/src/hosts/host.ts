@@ -26,6 +26,8 @@ export interface HostAdapter {
 	spawn(env: string, argv: string[]): Proc;
 	/** argv that runs `argv` interactively in an environment, for a terminal window. */
 	interactiveArgv(env: string, argv: string[]): string[];
+	/** A short command in an environment (e.g. stopping an agent's daemon); rejects if it fails or doesn't end. */
+	exec(env: string, argv: string[]): Promise<void>;
 	/** Stops an environment (and everything in it), if this host can; absent: it can't (this computer). */
 	stop?(env: string): Promise<void>;
 }

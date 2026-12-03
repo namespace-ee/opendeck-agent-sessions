@@ -19,37 +19,24 @@ claude_probe() {
 	if command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; then PROBE=up; else PROBE=absent; fi
 }
 
-# Health of Claude's supervisor (`claude daemon`), for the overview keys. It runs on demand (started by `claude agents`
+# Claude's supervisor (`claude daemon`), for the overview keys' health. It runs on demand (started by `claude agents`
 # or a background session) and exits by itself when idle; a clean exit (idle, `claude daemon stop`) removes
-# daemon.status.json, a crash leaves it naming a dead pid. So: that pid alive with the start time it recorded =
-# online; the file left behind = crashed, if this watcher saw it online (else it is left over from before, e.g. a
-# sandbox stopped under it: offline); no file = offline. Read without forking. Not logged in = problem: asked
-# (`claude auth status`, a fork) only once an overview key shows Claude here (`health claude`), then when the health
-# changes and every CLAUDE_SAFETY s.
-claude_seen=0 claude_auth=1 claude_auth_at=-1 claude_last="" claude_auth_wanted=0
-claude_health() {
+# daemon.status.json, a crash leaves it naming a dead pid. So: that pid alive with the start time it recorded = up;
+# the file without it = left; no file = none. Read without forking.
+claude_alive() {
 	local f="$CLAUDE_DIR/daemon.status.json" txt="" pid="" start=""
-	HEALTH=offline
-	[ "${st_claude:-}" = absent ] && return
-	if [ -f "$f" ]; then
-		IFS= read -r -d '' txt < "$f" || true
-		[[ $txt =~ \"supervisorPid\"[[:space:]]*:[[:space:]]*([0-9]+) ]] && pid=${BASH_REMATCH[1]}
-		[[ $txt =~ \"supervisorProcStart\"[[:space:]]*:[[:space:]]*\"?([0-9]+) ]] && start=${BASH_REMATCH[1]}
-		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && claude_started "$pid" "$start"; then HEALTH=online
-		elif [ $claude_seen = 1 ]; then HEALTH=crashed
-		fi
-	fi
-	[ $HEALTH = online ] && claude_seen=1
-	if [ $claude_auth_wanted = 1 ] && { [ "$HEALTH" != "$claude_last" ] || [ $claude_auth_at -lt 0 ] || [ $((SECONDS - claude_auth_at)) -ge "$CLAUDE_SAFETY" ]; }; then
-		claude_auth_at=$SECONDS
-		case "$("${claude_bin:-claude}" auth status </dev/null 2>/dev/null)" in
-		*'"loggedIn": false'* | *'"loggedIn":false'*) claude_auth=0 ;;
-		*) claude_auth=1 ;; # logged in, or can't tell
-		esac
-	fi
-	claude_last=$HEALTH
-	[ $claude_auth = 0 ] && [ $HEALTH != crashed ] && HEALTH=problem
-	return 0
+	ALIVE=none
+	[ -f "$f" ] || return 0
+	IFS= read -r -d '' txt < "$f" || true
+	[[ $txt =~ \"supervisorPid\"[[:space:]]*:[[:space:]]*([0-9]+) ]] && pid=${BASH_REMATCH[1]}
+	[[ $txt =~ \"supervisorProcStart\"[[:space:]]*:[[:space:]]*\"?([0-9]+) ]] && start=${BASH_REMATCH[1]}
+	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && claude_started "$pid" "$start"; then ALIVE=up; else ALIVE=left; fi
+}
+
+claude_login() {
+	case "$("${claude_bin:-claude}" auth status </dev/null 2>/dev/null)" in
+	*'"loggedIn": false'* | *'"loggedIn":false'*) return 1 ;;
+	esac
 }
 
 # Is pid $1 the process that started at $2 (clock ticks since boot, field 22 of /proc/<pid>/stat)? Without /proc
