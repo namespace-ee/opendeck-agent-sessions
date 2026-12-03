@@ -23,6 +23,7 @@ export function localPath(path = process.env.PATH ?? "", home = homedir(), node 
 export class LocalHost implements HostAdapter {
 	readonly id = "local";
 	readonly name = "This computer";
+	readonly local = true;
 	private readonly prefix: string[];
 	private readonly watcher: string;
 

@@ -28,7 +28,7 @@
 		<select id="target"></select>
 	</div>
 	<div class="row" id="otherRow" hidden>
-		<label for="otherEnv">Sandbox name<small>one not running yet</small></label>
+		<label for="otherEnv">Name<small>one not running yet</small></label>
 		<input id="otherEnv" type="text" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}" spellcheck="false">
 	</div>
 	<div class="row">
@@ -73,7 +73,9 @@ const FIELDS = ["timeoutMinutes", "longPressMs"];
 let ws, piUUID, action;
 // An overview key's own settings, as the plugin last confirmed them.
 let key;
-const OTHER = "\u0000other";
+const OTHER = "\u0000other:";
+// The host an "Other …" choice names an environment of.
+let otherHost = "";
 const status = (text, err) => { const s = document.getElementById("status"); s.textContent = text; s.className = err ? "err" : ""; };
 
 function send(payload) {
@@ -84,16 +86,17 @@ function showKey(k, choices) {
 	key = k;
 	document.getElementById("keySection").hidden = false;
 	document.getElementById("sharedNote").hidden = true;
-	// Targets: every environment the plugin's hosts report, the key's own even if not listed, and a free sandbox name.
+	// Targets: every environment the plugin's hosts report, the key's own even if not listed, and a free name on each
+	// host that isn't this computer (a sandbox not running yet).
 	const target = document.getElementById("target");
 	const opts = [];
 	if (!k.host) opts.push(new Option("Choose…", ""));
-	const hostName = (id) => choices.hosts.find((h) => h.id === id)?.name ?? id;
-	const listed = choices.envs.map((e) => ({ v: e.host + "/" + e.env, t: e.host === "local" ? hostName(e.host) : `${e.label} (${e.status})` }));
+	const host = (id) => choices.hosts.find((h) => h.id === id);
+	const listed = choices.envs.map((e) => ({ v: e.host + "/" + e.env, t: host(e.host)?.local ? host(e.host).name : `${e.label} (${e.status})` }));
 	const cur = k.host ? k.host + "/" + k.env : "";
 	if (cur && !listed.some((o) => o.v === cur)) listed.unshift({ v: cur, t: `${k.env} (not listed)` });
 	for (const o of listed) opts.push(new Option(o.t, o.v));
-	if (choices.hosts.some((h) => h.id === "sbx")) opts.push(new Option("Other sandbox…", OTHER));
+	for (const h of choices.hosts) if (!h.local) opts.push(new Option(`Other in ${h.name}…`, OTHER + h.id));
 	if (document.activeElement !== target) {
 		target.replaceChildren(...opts);
 		target.value = cur;
@@ -106,7 +109,7 @@ function showKey(k, choices) {
 	document.getElementById("count").checked = !!k.count;
 	document.getElementById("iconReset").hidden = !k.icon;
 	document.getElementById("iconNow").textContent = k.icon ? "a custom one is set" : "the agent's own";
-	document.getElementById("folderRow").hidden = k.host !== "local";
+	document.getElementById("folderRow").hidden = !host(k.host)?.local;
 	const folder = document.getElementById("folder");
 	if (document.activeElement !== folder) folder.value = k.folder ?? "";
 }
@@ -117,15 +120,19 @@ function setKey(part) {
 
 document.getElementById("target").addEventListener("change", (e) => {
 	const v = e.target.value;
-	document.getElementById("otherRow").hidden = v !== OTHER;
-	if (v === OTHER) return document.getElementById("otherEnv").focus();
+	const other = v.startsWith(OTHER);
+	document.getElementById("otherRow").hidden = !other;
+	if (other) {
+		otherHost = v.slice(OTHER.length);
+		return document.getElementById("otherEnv").focus();
+	}
 	if (!v) return;
 	const i = v.indexOf("/");
 	setKey({ host: v.slice(0, i), env: v.slice(i + 1) });
 });
 document.getElementById("otherEnv").addEventListener("change", (e) => {
 	if (!e.target.checkValidity() || !e.target.value) return status("letters, digits, . _ - allowed", true);
-	setKey({ host: "sbx", env: e.target.value });
+	setKey({ host: otherHost, env: e.target.value });
 	document.getElementById("otherRow").hidden = true;
 });
 document.getElementById("agent").addEventListener("change", (e) => e.target.value && setKey({ agent: e.target.value }));

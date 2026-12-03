@@ -355,7 +355,7 @@ export class Controller {
 	/** `stored`: the key's own settings as OpenDeck keeps them (overview keys). */
 	keyAppeared(context: string, row: number, column: number, kind: KeyKindId = "session", stored?: unknown): void {
 		const pos = { context, row, column };
-		this.keys.set(context, kind === "overview" ? { ...pos, kind, settings: readOverview(stored, this.hostIds(), this.agentIds()) } : { ...pos, kind });
+		this.keys.set(context, kind === "overview" ? { ...pos, kind, settings: readOverview(stored, this.hostIds(), this.agentIds(), this.localHostIds()) } : { ...pos, kind });
 		this.drawn.delete(context);
 		this.reconcile();
 		this.update();
@@ -380,7 +380,7 @@ export class Controller {
 	keyStored(context: string, stored: unknown): void {
 		const k = this.keys.get(context);
 		if (k?.kind !== "overview") return;
-		k.settings = readOverview(stored, this.hostIds(), this.agentIds());
+		k.settings = readOverview(stored, this.hostIds(), this.agentIds(), this.localHostIds());
 		this.reconcile();
 		this.update();
 	}
@@ -398,7 +398,7 @@ export class Controller {
 		const k = this.keys.get(context);
 		if (k?.kind !== "overview") return undefined;
 		const cur = k.settings;
-		const { settings, rejected } = validateOverview(input, cur, this.hostIds(), this.agentIds());
+		const { settings, rejected } = validateOverview(input, cur, this.hostIds(), this.agentIds(), this.localHostIds());
 		if (JSON.stringify(settings) !== JSON.stringify(cur)) {
 			k.settings = settings;
 			this.d.setKeySettings(context, settings);
@@ -424,15 +424,19 @@ export class Controller {
 	}
 
 	/** Environments the overview panel offers: every one the followed hosts report, with the agents. */
-	envChoices(): { hosts: Array<{ id: string; name: string; on: boolean }>; envs: Array<{ host: string; env: string; label: string; status: string }>; agents: Array<{ id: string; name: string }> } {
+	envChoices(): { hosts: Array<{ id: string; name: string; on: boolean; local: boolean }>; envs: Array<{ host: string; env: string; label: string; status: string }>; agents: Array<{ id: string; name: string }> } {
 		return {
-			hosts: this.d.hosts.map((h) => ({ id: h.id, name: h.name, on: this.isEnabled(h.id) })),
+			hosts: this.d.hosts.map((h) => ({ id: h.id, name: h.name, on: this.isEnabled(h.id), local: !!h.local })),
 			envs: [...this.envs.values()]
 				.filter((e) => this.isEnabled(e.host.id))
 				.map((e) => ({ host: e.host.id, env: e.info.name, label: e.host.label(e.info.name), status: e.info.status }))
 				.sort((a, b) => a.host.localeCompare(b.host) || a.env.localeCompare(b.env)),
 			agents: this.d.agents.map((a) => ({ id: a.id, name: a.name })),
 		};
+	}
+
+	private localHostIds(): string[] {
+		return this.d.hosts.filter((h) => h.local).map((h) => h.id);
 	}
 
 	private agentIds(): string[] {

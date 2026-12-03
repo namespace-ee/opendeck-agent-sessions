@@ -13,6 +13,8 @@ export interface HostAdapter {
 	readonly id: string;
 	/** In the settings panel, where each host can be turned on and off. */
 	readonly name: string;
+	/** Its environments are this computer: a path on it (an overview key's folder) means something there. */
+	readonly local?: boolean;
 	/** Follows the host's environments: `onChange` gets the whole list once it is known, and again on every
 	 *  change. `log` is for the host's own trouble (lost its source, reconnecting). Returns a function that stops it. */
 	watch(onChange: (envs: EnvInfo[]) => void, log: (msg: string) => void): () => void;

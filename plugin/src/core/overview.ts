@@ -23,18 +23,17 @@ export const EMPTY_OVERVIEW: OverviewSettings = { host: "", env: "", agent: "", 
 /** Largest custom icon kept with a key (OpenDeck stores key settings in its profile JSON). */
 export const ICON_MAX_BYTES = 32 * 1024;
 
-/** Hosts whose environments are this computer: a folder applies only there. */
-export const FOLDER_HOSTS: ReadonlySet<string> = new Set(["local"]);
-
 const ENV_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 
 /** Takes what is valid from `input` over `base`; returns what was rejected. A host or agent we don't have is
- *  rejected; an environment the host doesn't list (yet) is accepted: a sandbox can be created later. */
+ *  rejected; an environment the host doesn't list (yet) is accepted: a sandbox can be created later. A folder is
+ *  kept only for `localHostIds`, hosts whose environments are this computer. */
 export function validateOverview(
 	input: unknown,
 	base: OverviewSettings,
 	hostIds: readonly string[],
 	agentIds: readonly string[],
+	localHostIds: readonly string[],
 ): { settings: OverviewSettings; rejected: string[] } {
 	const out = { ...base };
 	const rejected: string[] = [];
@@ -64,13 +63,13 @@ export function validateOverview(
 		if (v.icon === "" || (typeof v.icon === "string" && Buffer.byteLength(v.icon) <= ICON_MAX_BYTES && /<svg[\s>]/i.test(v.icon))) out.icon = v.icon;
 		else rejected.push(`icon must be an SVG file of at most ${ICON_MAX_BYTES / 1024} KB, or empty for the agent's own`);
 	}
-	if (!FOLDER_HOSTS.has(out.host)) out.folder = "";
+	if (!localHostIds.includes(out.host)) out.folder = "";
 	return { settings: out, rejected };
 }
 
 /** Settings as stored with a key: anything malformed falls back to empty (the key then asks to be set up). */
-export function readOverview(stored: unknown, hostIds: readonly string[], agentIds: readonly string[]): OverviewSettings {
-	return validateOverview(stored, EMPTY_OVERVIEW, hostIds, agentIds).settings;
+export function readOverview(stored: unknown, hostIds: readonly string[], agentIds: readonly string[], localHostIds: readonly string[]): OverviewSettings {
+	return validateOverview(stored, EMPTY_OVERVIEW, hostIds, agentIds, localHostIds).settings;
 }
 
 /** Set up enough to open something. */

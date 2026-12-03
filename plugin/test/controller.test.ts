@@ -41,6 +41,7 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 	const mkHost = (hid: string): HostAdapter => ({
 		id: hid,
 		name: `Fake ${hid}`,
+		...(hid === "local" && { local: true }),
 		watch: (onChange) => {
 			feeds.set(hid, onChange);
 			if (!quiet) onChange([{ name: "a", status: statusOf.get(hid) ?? sbStatus }]);
