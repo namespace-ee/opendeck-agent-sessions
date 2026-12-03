@@ -17,7 +17,9 @@ trap cleanup EXIT
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; fail=1; fi; }
 probes() { grep -c "^codex app-server daemon version" "$LOG" 2>/dev/null || true; }
-state() { grep '"t":"agents"' "$OUT" | tail -1 | sed 's/.*"codex":"\([a-z]*\)".*/\1/'; }
+state() { grep '"t":"agents"' "$OUT" | tail -1 | sed 's/.*"states":{[^}]*"codex":"\([a-z]*\)".*/\1/'; }
+health() { grep '"t":"agents"' "$OUT" | tail -1 | sed 's/.*"health":{[^}]*"codex":"\([a-z]*\)".*/\1/'; }
+logins() { grep -c "^codex login status" "$LOG" 2>/dev/null || true; }
 reports() { grep -c '"t":"agents"' "$OUT" || true; }
 until_() { for _ in $(seq 50); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 daemon_up() { : > "$T/daemon.out"; codex-daemon > "$T/daemon.out" & DP=$!; until_ '[ -s "$T/daemon.out" ]'; }
@@ -35,8 +37,8 @@ stop() { exec 5>&-; until_ '! alive'; }
 # 1. No daemon
 start 1
 sleep 2.5
-check "no daemon: down" "$(state)" down
-check "no daemon: no codex process at all" "$(wc -l < "$LOG" | tr -d ' ')" 0
+check "no daemon: down, offline" "$(state) $(health)" "down offline"
+check "no daemon: no codex process at all (no overview key: no login check)" "$(wc -l < "$LOG" | tr -d ' ')" 0
 check "heartbeats (refresh 1 s, 2.5 s)" "$([ "$(grep -c '"t":"hb"' "$OUT")" -ge 2 ] && echo yes)" yes
 
 # 2. Plugin gone
@@ -46,32 +48,35 @@ until_ '! alive'; check "stdin EOF: exits" "$(alive && echo alive || echo gone)"
 # 3. Daemon starts (as `codex` does)
 start
 daemon_up
-until_ '[ "$(state)" = up ]'; check "daemon up: up" "$(state)" up
+until_ '[ "$(state)" = up ]'; check "daemon up: up, online" "$(state) $(health)" "up online"
 check "one probe" "$(probes)" 1
+echo "health codex" >&5 # an overview key shows Codex here
+until_ '[ "$(logins)" = 1 ]'; check "health command: login checked once" "$(logins)" 1
 
 # 4. Up stays up until the plugin asks (its channel notices a dead daemon)
 daemon_kill
 sleep 1
-check "daemon killed: still up, no probe, no report" "$(state) $(probes) $(reports)" "up 1 2"
+check "daemon killed: still up, no probe, no report (2 + the health command's)" "$(state) $(probes) $(reports)" "up 1 3"
 
 # 5. The plugin's channel ended: it asks to probe
 echo "probe codex" >&5
-until_ '[ "$(reports)" -ge 3 ]'
-check "probe command: probed, down (the socket is left over)" "$(state) $(probes)" "down 2"
+until_ '[ "$(reports)" -ge 4 ]'
+check "probe command: probed, down (the socket is left over), crashed (seen online)" "$(state) $(probes) $(health)" "down 2 crashed"
+check "health changed: login checked again" "$(logins)" 2
 check "leftover socket still there" "$([ -S "$SOCK" ] && echo yes)" yes
 sleep 1.5
 check "dead socket: not probed again before the refresh (600 s)" "$(probes)" 2
 echo "probe codex" >&5
-until_ '[ "$(reports)" -ge 4 ]'
-check "probe command on a dead socket: probed again, reported again" "$(state) $(probes) $(reports)" "down 3 4"
+until_ '[ "$(reports)" -ge 5 ]'
+check "probe command on a dead socket: probed again, reported again" "$(state) $(probes) $(reports)" "down 3 5"
 check "never a daemon start" "$(grep -c 'daemon start' "$LOG")" 0
 
 # 6. A new daemon on the leftover path: noticed within a poll
 daemon_up
 until_ '[ "$(state)" = up ]'; check "new daemon: up without a command" "$(state) $(probes)" "up 4"
 echo "probe codex" >&5 # the channel ended, but the daemon still answers
-until_ '[ "$(reports)" -ge 6 ]'
-check "probe command while up: probed, reported up again" "$(state) $(probes) $(reports)" "up 5 6"
+until_ '[ "$(reports)" -ge 7 ]'
+check "probe command while up: probed, reported up again" "$(state) $(probes) $(reports)" "up 5 7"
 stop
 
 # 7. A dead socket is re-probed every refresh
@@ -87,7 +92,15 @@ daemon_up
 kill -TERM "$DP"; wait "$DP" 2>/dev/null; DP=""
 start
 sleep 0.5
-check "clean stop: no socket, down, no probe" "$([ -S "$SOCK" ] && echo socket || echo nosocket) $(state) $(probes)" "nosocket down 0"
+check "clean stop: no socket, down, offline, no probe" "$([ -S "$SOCK" ] && echo socket || echo nosocket) $(state) $(health) $(probes)" "nosocket down offline 0"
+stop
+
+# 8b. A socket left over from before this watcher (e.g. the sandbox stopped under the daemon): offline, not crashed
+daemon_up
+daemon_kill
+start
+until_ '[ "$(probes)" -ge 1 ]'; sleep 0.3
+check "leftover dead socket, never seen alive: offline" "$(state) $(health)" "down offline"
 stop
 
 # 9. Uninstalled while up (the probe ran codex, so bash hashed its path: that must not keep it), then not installed

@@ -5,13 +5,17 @@
 # on this computer, ~/.local/share/opendeck-agent-sessions/watcher/ in a sandbox (copied in by the sbx host).
 # Each agent's fragment (<agent>.sh next to this file, sourced at start) defines <agent>_probe, which sets PROBE to absent|down|up
 # without forking, and optionally <agent>_start / _stop (on entering / leaving up), <agent>_reset (on a
-# `probe` command) and <agent>_tick <nudged> (line agents: read sessions, report them with `snap`).
+# `probe` command), <agent>_tick <nudged> (line agents: read sessions, report them with `snap`) and <agent>_health,
+# which sets HEALTH to offline|online|crashed|problem (how its harness is doing, for the overview keys) after every
+# probe; it may fork only rarely.
 #
 # Out, one JSON line each:
-#   {"t":"agents","states":{"claude":"up","codex":"down"}}   at start, on a change, after a `probe` command
+#   {"t":"agents","states":{"claude":"up","codex":"down"},"health":{"claude":"online","codex":"offline"}}
+#                                                            at start, on a change, after a `probe` command
 #   {"t":"snap","agent":"claude","sessions":[...]}           a line agent's sessions, when they change
 #   {"t":"hb"}                                               when nothing else was printed for REFRESH s
-# In, on stdin: `probe <agent>` (check again now). EOF: the plugin is gone; exit.
+# In, on stdin: `probe <agent>` (check again now), `health <agent>` (an overview key shows it: also check that it
+# is logged in, which forks; sets <agent>_auth_wanted=1). EOF: the plugin is gone; exit.
 set -u
 REFRESH="${DECK_REFRESH:-180}"
 POLL="${DECK_POLL:-2}"
@@ -52,9 +56,12 @@ snap() {
 }
 
 report() {
-	local a v s=""
-	for a in $AGENTS; do v="st_$a"; s="$s\"$a\":\"${!v}\","; done
-	out "{\"t\":\"agents\",\"states\":{${s%,}}}"
+	local a v s="" h=""
+	for a in $AGENTS; do
+		v="st_$a"; s="$s\"$a\":\"${!v}\","
+		v="hl_$a"; [ -n "${!v:-}" ] && h="$h\"$a\":\"${!v}\","
+	done
+	out "{\"t\":\"agents\",\"states\":{${s%,}},\"health\":{${h%,}}}"
 }
 
 # Probes every agent; reports if a state changed (or $1 = force).
@@ -74,6 +81,14 @@ probe_all() {
 		fi
 		changed=1
 	done
+	for a in $AGENTS; do
+		declare -F "${a}_health" >/dev/null || continue
+		"${a}_health"
+		v="hl_$a"
+		[ "$HEALTH" = "${!v:-}" ] && continue
+		printf -v "$v" '%s' "$HEALTH"
+		changed=1
+	done
 	[ "$changed" = 1 ] && report
 }
 
@@ -91,6 +106,9 @@ handle() {
 	"cmd probe "*)
 		local a=${1#cmd probe }
 		declare -F "${a}_reset" >/dev/null && "${a}_reset"
+		force=1 ;;
+	"cmd health "*)
+		printf -v "${1#cmd health }_auth_wanted" 1
 		force=1 ;;
 	cmd*) ;;
 	"nudge "*) printf -v "nudge_${1#nudge }" 1 ;;

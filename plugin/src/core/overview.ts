@@ -1,6 +1,6 @@
 // Overview keys: one key per target (a host's environment and one agent) that opens the agent's own overview of
-// its sessions there (`claude agents`, `codex agents`). Pure: settings validation and the count's summary.
-import { originKey, type AgentSession, type Origin } from "./types.ts";
+// its sessions there (`claude agents`, `codex agents`) and shows how its harness is doing. Pure: settings validation.
+import { originKey, type Origin } from "./types.ts";
 
 /** One overview key's own settings (OpenDeck keeps them with the key). Everything else is plugin-wide. */
 export interface OverviewSettings {
@@ -10,13 +10,18 @@ export interface OverviewSettings {
 	env: string;
 	/** Agent adapter id. */
 	agent: string;
-	/** Show how many sessions the agent knows there (follows the environment while the key is visible). */
+	/** Show how many sessions the agent knows there, while it is online. */
 	count: boolean;
 	/** Directory the overview starts in, where it dispatches new sessions. This computer only; "" = home. */
 	folder: string;
+	/** A custom icon: a whole SVG document (e.g. the project's); "" = the agent's own. */
+	icon: string;
 }
 
-export const EMPTY_OVERVIEW: OverviewSettings = { host: "", env: "", agent: "", count: false, folder: "" };
+export const EMPTY_OVERVIEW: OverviewSettings = { host: "", env: "", agent: "", count: false, folder: "", icon: "" };
+
+/** Largest custom icon kept with a key (OpenDeck stores key settings in its profile JSON). */
+export const ICON_MAX_BYTES = 32 * 1024;
 
 /** Hosts whose environments are this computer: a folder applies only there. */
 export const FOLDER_HOSTS: ReadonlySet<string> = new Set(["local"]);
@@ -55,6 +60,10 @@ export function validateOverview(
 		if (v.folder === "" || (typeof v.folder === "string" && v.folder.startsWith("/") && v.folder.length <= 1024 && !v.folder.includes("\0"))) out.folder = v.folder;
 		else rejected.push("folder must be an absolute path, or empty for the home directory");
 	}
+	if ("icon" in v) {
+		if (v.icon === "" || (typeof v.icon === "string" && Buffer.byteLength(v.icon) <= ICON_MAX_BYTES && /<svg[\s>]/i.test(v.icon))) out.icon = v.icon;
+		else rejected.push(`icon must be an SVG file of at most ${ICON_MAX_BYTES / 1024} KB, or empty for the agent's own`);
+	}
 	if (!FOLDER_HOSTS.has(out.host)) out.folder = "";
 	return { settings: out, rejected };
 }
@@ -69,14 +78,3 @@ export const isComplete = (s: OverviewSettings): boolean => !!(s.host && s.env &
 
 /** The window (and its handle) belongs to the target: keys with the same target share it. */
 export const targetKey = (s: OverviewSettings): string => originKey(s as Origin);
-
-/** The count bubble: how many sessions, and the most urgent state among them. */
-export interface CountView {
-	n: number;
-	tone: "blocked" | "working" | "idle";
-}
-
-export function summarize(sessions: readonly AgentSession[]): CountView {
-	const tone = sessions.some((s) => s.state === "blocked") ? "blocked" : sessions.some((s) => s.state === "working") ? "working" : "idle";
-	return { n: sessions.length, tone };
-}

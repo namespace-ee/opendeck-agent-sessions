@@ -29,3 +29,27 @@ codex_probe() {
 }
 
 codex_reset() { codex_up=0 codex_dead=0; }
+
+# Health of the daemon, for the overview keys: up = online. A clean stop removes its socket; a crash leaves it,
+# answering nothing (codex_dead): crashed, if this watcher saw it online (else it is left over from before, e.g. a
+# sandbox stopped under it: offline). Not logged in = problem: asked (`codex login status`, a fork) only once an
+# overview key shows Codex here (`health codex`), then when the health changes and every DECK_SAFETY s.
+codex_seen=0 codex_auth=1 codex_auth_at=-1 codex_last="" codex_auth_wanted=0
+codex_health() {
+	HEALTH=offline
+	case "${st_codex:-}" in
+	absent) return ;;
+	up) HEALTH=online codex_seen=1 ;;
+	*) [ $codex_dead = 1 ] && [ $codex_seen = 1 ] && HEALTH=crashed ;;
+	esac
+	if [ $codex_auth_wanted = 1 ] && { [ "$HEALTH" != "$codex_last" ] || [ $codex_auth_at -lt 0 ] || [ $((SECONDS - codex_auth_at)) -ge "${DECK_SAFETY:-1800}" ]; }; then
+		codex_auth_at=$SECONDS
+		case "$(codex login status </dev/null 2>&1)" in
+		*"Not logged in"*) codex_auth=0 ;;
+		*) codex_auth=1 ;; # logged in, or can't tell
+		esac
+	fi
+	codex_last=$HEALTH
+	[ $codex_auth = 0 ] && [ $HEALTH != crashed ] && HEALTH=problem
+	return 0
+}

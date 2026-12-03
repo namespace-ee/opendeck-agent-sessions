@@ -1,33 +1,73 @@
-// Overview key images: agent, environment, and the count bubble (number, colour by the most urgent state).
+// Overview key images: where (top), an icon tinted by the agent's health, the agent (bottom), an optional count.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderOverview } from "../src/render.ts";
-import { summarize } from "../src/core/overview.ts";
-import type { AgentSession, SessionState } from "../src/core/types.ts";
+import { readFileSync } from "node:fs";
+import { renderOverview, placeSvg } from "../src/render.ts";
 
 const svg = (img: string) => Buffer.from(img.split(",")[1], "base64").toString();
 const texts = (img: string) => [...svg(img).matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
-const s = (state: SessionState): AgentSession => ({ id: state, sessionId: state, name: state, startedAt: 0, state });
+const claude = readFileSync(new URL("../icons/agents/claude.svg", import.meta.url), "utf8");
+const codex = readFileSync(new URL("../icons/agents/codex.svg", import.meta.url), "utf8");
+const bg = (img: string) => svg(img).match(/<rect[^>]*fill="([^"]+)"/)![1];
+const tint = (img: string) => svg(img).match(/<g color="([^"]+)"/)?.[1];
+const COLOURED = '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="#ff8800"/></svg>';
 
 test("not set up: says so", () => {
 	assert.deepEqual(texts(renderOverview({})), ["set up", "in settings"]);
 });
 
-test("no count: agent and environment only", () => {
-	const img = renderOverview({ agent: "Claude Code", label: "my-sandbox" });
-	assert.deepEqual(texts(img), ["Claude Code", "my-sandbox"]);
+test("rows: where on top, the agent at the bottom; no bubble without a count", () => {
+	const img = renderOverview({ label: "my-sandbox", agent: "Claude Code", icon: claude, health: "online" });
+	assert.deepEqual(texts(img), ["my-sandbox", "Claude Code"]);
 	assert.doesNotMatch(svg(img), /<circle/);
 });
 
-test("bubble: number, coloured by the most urgent state; over 99 shows 99+", () => {
-	const blocked = renderOverview({ agent: "Codex", label: "local", count: summarize([s("done"), s("working"), s("blocked")]) });
-	assert.deepEqual(texts(blocked), ["Codex", "local", "3"]);
-	assert.match(svg(blocked), /<circle[^>]*fill="#d29922"/, "yellow: one waits for you");
-	assert.match(svg(renderOverview({ agent: "Codex", count: summarize([s("done"), s("working")]) })), /<circle[^>]*fill="#1f6feb"/, "blue: working");
-	assert.match(svg(renderOverview({ agent: "Codex", count: summarize([]) })), /<circle[^>]*fill="#6e7681"/, "grey: nothing running, 0 shown");
-	assert.deepEqual(texts(renderOverview({ agent: "Codex", count: { n: 120, tone: "idle" } })).at(-1), "99+");
+test("health: black with a grey icon offline, blue online; red crashed; yellow problem", () => {
+	const v = { label: "local", agent: "Codex", icon: codex };
+	assert.equal(bg(renderOverview({ ...v, health: "offline" })), "#000000");
+	assert.equal(tint(renderOverview({ ...v, health: "offline" })), "#6e7681");
+	assert.equal(bg(renderOverview({ ...v, health: "online" })), "#000000");
+	assert.equal(tint(renderOverview({ ...v, health: "online" })), "#58a6ff");
+	assert.equal(bg(renderOverview({ ...v, health: "crashed" })), "#da3633");
+	assert.equal(tint(renderOverview({ ...v, health: "crashed" })), "#ffffff");
+	assert.equal(bg(renderOverview({ ...v, health: "problem" })), "#d29922");
+	assert.equal(bg(renderOverview(v)), "#000000", "no health: offline");
+});
+
+test("a coloured custom icon keeps its colours while live; otherwise greyed, and dimmed on black", () => {
+	const v = { label: "proj", agent: "Claude Code", icon: COLOURED };
+	assert.doesNotMatch(svg(renderOverview({ ...v, health: "online" })), /ov-grey/);
+	assert.match(svg(renderOverview({ ...v, health: "offline" })), /filter="url\(#ov-grey\)" opacity="0.6"/);
+	const red = svg(renderOverview({ ...v, health: "crashed" }));
+	assert.match(red, /filter="url\(#ov-grey\)"/);
+	assert.doesNotMatch(red, /opacity="0.6"/);
+	assert.doesNotMatch(svg(renderOverview({ ...v, icon: claude, health: "offline" })), /ov-grey/, "a one-colour icon is just tinted");
+});
+
+test("no icon available: rows still drawn", () => {
+	assert.deepEqual(texts(renderOverview({ label: "local", agent: "Codex" })), ["local", "Codex"]);
+});
+
+test("a note replaces the agent's name", () => {
+	assert.deepEqual(texts(renderOverview({ label: "sb", agent: "Codex", icon: codex, note: "stopping…" })), ["sb", "stopping…"]);
+});
+
+test("bubble: the number; over 99 shows 99+", () => {
+	const v = { label: "local", agent: "Codex", icon: codex, health: "online" as const };
+	assert.deepEqual(texts(renderOverview({ ...v, count: 3 })), ["local", "Codex", "3"]);
+	assert.match(svg(renderOverview({ ...v, count: 0 })), /<circle/, "0 is shown");
+	assert.equal(texts(renderOverview({ ...v, count: 120 })).at(-1), "99+");
+});
+
+test("placeSvg: nested with its viewBox; scripts, handlers and external links dropped", () => {
+	const out = placeSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><script>x()</script><title>t</title><path onclick="x()" d="M0 0"/><image href="http://evil/x.png"/><use href="#a"/></svg>', 40, 44, 64)!;
+	assert.match(out, /^<svg x="40" y="44" width="64" height="64" viewBox="0 0 48 48"/);
+	assert.doesNotMatch(out, /script|onclick|evil|<title/);
+	assert.match(out, /href="#a"/, "internal references kept");
+	assert.match(placeSvg('<svg width="10" height="20"><path/></svg>', 0, 0, 10)!, /viewBox="0 0 10 20"/);
+	assert.equal(placeSvg("not svg", 0, 0, 10), undefined);
 });
 
 test("text is escaped", () => {
-	assert.match(svg(renderOverview({ agent: "A<b>", label: "x&y" })), /A&#60;b&#62;.*x&#38;y/);
+	assert.match(svg(renderOverview({ agent: "A<b>", label: "x&y" })), /x&#38;y.*A&#60;b&#62;/);
 });

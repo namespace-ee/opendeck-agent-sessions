@@ -1,8 +1,9 @@
 // Overview keys against the REAL agents on this computer (opt-in: DECK_REAL_AGENTS=1; Linux): built plugin ↔ fake
 // OpenDeck, the local host with the real `claude` and `codex` (logged in), and dev/real/konsole, a Konsole
 // stand-in that runs the window's command in a real pty and records its screen. Reads only: it opens the agents'
-// overviews and closes them, and never creates or removes a session. `codex agents` starts the Codex daemon if it
-// isn't running (as it does for you), and leaves it running.
+// overviews and closes them, and never creates or removes a session, nor stops a daemon (no 3 s hold here: that is
+// tested with fakes). `claude agents` / `codex agents` start the agent's supervisor / daemon if it isn't running (as
+// they do for you), and leave it to its own lifetime.
 //
 //   DECK_REAL_AGENTS=1 DECK_REAL_FOLDER=<a folder Claude trusts> node --import tsx --test test/e2e-real-overview.test.ts
 //
@@ -32,6 +33,11 @@ const konsoles = () => logLines().filter((l) => l.startsWith("konsole ")).map((l
 const screen = (pid: number) => (existsSync(join(screens, `${pid}.txt`)) ? readFileSync(join(screens, `${pid}.txt`), "utf8") : "");
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const press = (ctx: string) => { od.keyDown(ctx, od.overviewUUID); od.keyUp(ctx, od.overviewUUID); };
+const tint = (ctx: string) => /<g color="([^"]+)"/.exec(Buffer.from(od.images.get(ctx)!.split(",")[1], "base64").toString())?.[1];
+const BLUE = "#58a6ff";
+const windowOf = (target: string) => (od.globalSettings.windows as Record<string, string> | undefined)?.[`overview:${target}`];
+/** The real supervisor answers (`claude daemon status`: "control.sock: reachable"). */
+const claudeOnline = () => { try { return /reachable/.test(execFileSync("claude", ["daemon", "status"], { encoding: "utf8" })); } catch { return false; } };
 
 let od: FakeOpenDeck;
 
@@ -54,12 +60,11 @@ after(async () => {
 	for (const k of konsoles()) if (alive(k.pid)) process.kill(k.pid, "SIGTERM");
 });
 
-test("Claude: the bubble counts what `claude agents` knows here", { skip }, async () => {
-	const known = (JSON.parse(execFileSync("claude", ["agents", "--json", "--all"], { encoding: "utf8" })) as Array<{ kind: string }>).filter((s) => s.kind === "background").length;
+test("Claude: the key shows where, the agent, and its supervisor's health as `claude daemon status` sees it", { skip }, async () => {
 	od.placeOverview("c", { host: "local", env: "local", agent: "claude", count: true, folder });
-	await od.waitFor(() => /^\d+$/.test(od.texts("c").at(-1) ?? ""), 20_000, "bubble");
-	assert.deepEqual(od.texts("c").slice(0, 2), ["Claude Code", "local"]);
-	assert.equal(Number(od.texts("c").at(-1)), known, "same number as claude agents --json --all (background)");
+	await od.waitFor(() => od.texts("c").length >= 2, 5000, "drawn");
+	assert.deepEqual(od.texts("c").slice(0, 2), ["local", "Claude Code"]);
+	if (claudeOnline()) await od.waitFor(() => tint("c") === BLUE, 10_000, "online: blue");
 });
 
 test("Claude: a press opens the real agent view in the key's folder, in a window the deck tracks", { skip }, async () => {
@@ -70,7 +75,15 @@ test("Claude: a press opens the real agent view in the key's folder, in a window
 	await od.waitFor(() => /describe a task for a new session|Quick safety check/.test(screen(k.pid)), 30_000, "claude agents on screen");
 	assert.doesNotMatch(screen(k.pid), /Quick safety check/, `Claude doesn't trust ${folder}: set DECK_REAL_FOLDER to a folder it trusts`);
 	assert.match(screen(k.pid), new RegExp(`New sessions: .*${folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`), "it dispatches new sessions in the key's folder");
-	await od.waitFor(() => /^konsole:\d+:\d+$/.test(String((od.globalSettings.overviews as Record<string, string> | undefined)?.["local/local/claude"])), 5000, "handle saved");
+	await od.waitFor(() => /^konsole:\d+:\d+$/.test(String(windowOf("local/local/claude"))), 5000, "handle saved");
+});
+
+test("Claude: with its supervisor up (the agent view starts it), blue, and the bubble counts what `claude agents` knows here", { skip }, async () => {
+	await od.waitFor(() => tint("c") === BLUE, 20_000, "online: blue");
+	assert.ok(claudeOnline(), "claude daemon status agrees");
+	const known = (JSON.parse(execFileSync("claude", ["agents", "--json", "--all"], { encoding: "utf8" })) as Array<{ kind: string }>).filter((s) => s.kind === "background").length;
+	await od.waitFor(() => /^\d+$/.test(od.texts("c").at(-1) ?? ""), 20_000, "bubble");
+	assert.equal(Number(od.texts("c").at(-1)), known, "same number as claude agents --json --all (background)");
 });
 
 test("Claude: the next press focuses that window; a long press closes it (and the agent view in it) and opens a fresh one", { skip }, async () => {
@@ -102,4 +115,6 @@ test("Codex: a press opens the real command center; the daemon it starts is then
 	const status = JSON.parse(execFileSync("codex", ["app-server", "daemon", "version"], { encoding: "utf8" })) as { status: string };
 	assert.equal(status.status, "running", "the overview brought the daemon up (or found it)");
 	await od.waitFor(() => /^\d+$/.test(od.texts("x").at(-1) ?? ""), 30_000, "Codex bubble once the watcher sees it up and the channel reports");
+	assert.equal(tint("x"), BLUE, "online: blue");
+	assert.deepEqual(od.texts("x").slice(0, 2), ["local", "Codex"]);
 });

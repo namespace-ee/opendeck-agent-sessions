@@ -39,8 +39,14 @@
 		<label for="folder">Folder<small>where the overview starts and new sessions run; empty: home (Claude then asks to trust it every time)</small></label>
 		<input id="folder" type="text" placeholder="/path/to/project" spellcheck="false">
 	</div>
+	<div class="row">
+		<label for="iconFile">Icon<small>an SVG of at most 32 KB, e.g. the project's; <span id="iconNow">the agent's own</span></small></label>
+		<input id="iconFile" type="file" accept=".svg,image/svg+xml">
+		<button id="iconReset" type="button" hidden>Use agent icon</button>
+	</div>
 	<label class="host"><input id="count" type="checkbox">Show the number of sessions</label>
-	<small style="margin:-2px 0 6px 24px">keeps this sandbox watched while the key is visible</small>
+	<small style="margin:-2px 0 6px 24px">while the agent is online</small>
+	<small style="margin:0 0 6px">Hold 3 s: stops the sandbox (on this computer: only the agent).</small>
 	<h4>Shared by every key</h4>
 </div>
 <p id="sharedNote" style="margin:0 0 6px">These settings apply to every Agent session key.</p>
@@ -98,6 +104,8 @@ function showKey(k, choices) {
 		agent.value = k.agent;
 	}
 	document.getElementById("count").checked = !!k.count;
+	document.getElementById("iconReset").hidden = !k.icon;
+	document.getElementById("iconNow").textContent = k.icon ? "a custom one is set" : "the agent's own";
 	document.getElementById("folderRow").hidden = k.host !== "local";
 	const folder = document.getElementById("folder");
 	if (document.activeElement !== folder) folder.value = k.folder ?? "";
@@ -122,6 +130,21 @@ document.getElementById("otherEnv").addEventListener("change", (e) => {
 });
 document.getElementById("agent").addEventListener("change", (e) => e.target.value && setKey({ agent: e.target.value }));
 document.getElementById("count").addEventListener("change", (e) => setKey({ count: e.target.checked }));
+document.getElementById("iconFile").addEventListener("change", (e) => {
+	const f = e.target.files?.[0];
+	e.target.value = "";
+	if (!f) return;
+	if (f.size > 32 * 1024) return status("icon too large: 32 KB at most", true);
+	const r = new FileReader(); // not Blob.text(): older WebKitGTK webviews lack it
+	r.onload = () => {
+		const svg = String(r.result);
+		if (!/<svg[\s>]/i.test(svg)) return status("not an SVG file", true);
+		setKey({ icon: svg });
+	};
+	r.onerror = () => status("couldn't read that file", true);
+	r.readAsText(f);
+});
+document.getElementById("iconReset").addEventListener("click", () => setKey({ icon: "" }));
 document.getElementById("folder").addEventListener("change", (e) => setKey({ folder: e.target.value.trim() }));
 
 function show(settings, hosts, terminals) {

@@ -1,7 +1,7 @@
 // Key images: 144×144 SVG data URIs. Session keys: one colour per state, sandbox + session name as text. Overview
-// keys: agent, environment and a count bubble.
+// keys: environment, an icon and the agent, coloured by the agent's health.
 import type { KeyState } from "./core/types.ts";
-import type { CountView } from "./core/overview.ts";
+import type { AgentHealth } from "./core/watcher.ts";
 
 export interface KeyView {
 	state: KeyState | "empty";
@@ -58,35 +58,74 @@ export function renderKey(v: KeyView): string {
 	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
 
-/** An overview key: the agent, where it runs, and (if counted and known) a bubble with its number of sessions. */
+
+/** An overview key: where (top row), an icon, and which agent (bottom row). Black unless something is wrong; it never
+ *  mirrors its sessions' states. */
 export interface OverviewView {
-	/** Agent name; undefined: the key is not set up yet. */
-	agent?: string;
-	/** Where (the host adapter's label for the environment). */
+	/** Where (the host adapter's label for the environment); undefined: the key is not set up yet. */
 	label?: string;
-	count?: CountView;
+	/** Agent name (bottom row). */
+	agent?: string;
+	/** A whole SVG document: the agent's own icon, or the key's custom one. Drawn in currentColor where it uses it. */
+	icon?: string;
+	health?: AgentHealth;
+	/** Sessions the agent knows there; shown as a small bubble when set. */
+	count?: number;
+	/** Shown instead of the agent name for a moment (e.g. "stopping…"). */
+	note?: string;
 }
 
-const BUBBLE: Record<CountView["tone"], { bg: string; fg: string }> = {
-	blocked: { bg: STYLE.blocked.bg, fg: STYLE.blocked.fg },
-	working: { bg: STYLE.working.bg, fg: STYLE.working.fg },
-	idle: { bg: "#6e7681", fg: "#ffffff" },
+/** Colours per health. Offline and online share the black of an unused key: only a problem colours it. `live`: the
+ *  agent answers, so a coloured icon keeps its colours; otherwise it is drawn in grey. */
+const HEALTH: Record<AgentHealth, { bg: string; text: string; icon: string; live: boolean }> = {
+	offline: { bg: "#000000", text: "#e6edf3", icon: "#6e7681", live: false },
+	online: { bg: "#000000", text: "#e6edf3", icon: "#58a6ff", live: true },
+	crashed: { bg: STYLE.failed.bg, text: STYLE.failed.fg, icon: STYLE.failed.fg, live: false },
+	problem: { bg: STYLE.blocked.bg, text: STYLE.blocked.fg, icon: STYLE.blocked.fg, live: true },
 };
 
+/** Icon box: centred between the top row (text ends ≈ y 32) and the bottom row (text starts ≈ y 121). */
+const ICON = { x: 40, y: 44, size: 64 };
+
+/** An SVG document placed in a box as a nested <svg>, at its own aspect ratio. Drops what has no business in a key
+ *  image (scripts, event handlers, external references); undefined if it isn't an SVG. */
+export function placeSvg(svg: string, x: number, y: number, size: number): string | undefined {
+	const m = /<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg.replace(/<\?xml[^>]*\?>|<!DOCTYPE[^>]*>|<!--[\s\S]*?-->/g, "").trim());
+	if (!m) return undefined;
+	const attrs = m[1];
+	const num = (k: string) => Number(new RegExp(`\\b${k}\\s*=\\s*["']\\s*([\\d.]+)`).exec(attrs)?.[1]);
+	const viewBox = /\bviewBox\s*=\s*["']([^"']+)["']/.exec(attrs)?.[1] ?? (num("width") && num("height") ? `0 0 ${num("width")} ${num("height")}` : "0 0 24 24");
+	const body = m[2]
+		.replace(/<title>[\s\S]*?<\/title>/g, "")
+		.replace(/<(script|foreignObject)\b[\s\S]*?<\/\1>/gi, "")
+		.replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, "")
+		.replace(/\s(?:xlink:)?href\s*=\s*("(?!#)[^"]*"|'(?!#)[^']*')/gi, "");
+	return `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="${esc(viewBox)}" preserveAspectRatio="xMidYMid meet">${body}</svg>`;
+}
+
 export function renderOverview(v: OverviewView): string {
-	const parts = [`<rect x="3" y="3" width="138" height="138" rx="16" fill="#0d1117" stroke="#30363d" stroke-width="6"/>`];
-	if (!v.agent) {
+	const h = HEALTH[v.health ?? "offline"];
+	const parts = [`<rect width="144" height="144" rx="16" fill="${h.bg}"/>`];
+	const icon = v.icon ? placeSvg(v.icon, ICON.x, ICON.y, ICON.size) : undefined;
+	if (v.label === undefined) {
 		parts.push(`<text x="72" y="66" font-size="20" fill="#8b949e">set up</text>`, `<text x="72" y="92" font-size="20" fill="#8b949e">in settings</text>`);
 	} else {
-		// A list glyph: what a press opens.
-		parts.push(`<path d="M30 36h8M48 36h36M30 52h8M48 52h36M30 68h8M48 68h36" stroke="#58a6ff" stroke-width="7" stroke-linecap="round"/>`);
-		parts.push(`<text x="72" y="104" font-size="21" font-weight="600" fill="#e6edf3">${esc(wrap(v.agent, 11, 1)[0] ?? "")}</text>`);
-		parts.push(`<text x="72" y="130" font-size="19" fill="#8b949e">${esc(wrap(v.label ?? "", 12, 1)[0] ?? "")}</text>`);
-		if (v.count) {
-			const b = BUBBLE[v.count.tone];
-			const n = v.count.n > 99 ? "99+" : String(v.count.n);
-			parts.push(`<circle cx="112" cy="40" r="24" fill="${b.bg}" stroke="#0d1117" stroke-width="4"/>`);
-			parts.push(`<text x="112" y="${n.length > 2 ? 47 : 49}" font-size="${n.length > 2 ? 19 : 25}" font-weight="700" fill="${b.fg}">${n}</text>`);
+		// Rows as on a session key: where on top, which agent at the bottom; the icon between them. currentColor is the
+		// health colour; a coloured icon is drawn in grey while the agent doesn't answer.
+		parts.push(`<text x="72" y="27" font-size="19" font-weight="600" opacity="0.85" fill="${h.text}">${esc(wrap(v.label, 12, 1)[0] ?? "")}</text>`);
+		// A single-colour icon (drawn in currentColor) is simply tinted. A coloured one keeps its colours while the agent
+		// answers; otherwise it goes grey, and dim on black so it reads as off.
+		if (icon) {
+			const coloured = !/currentColor/i.test(v.icon!);
+			const grey = h.live || !coloured ? "" : ` filter="url(#ov-grey)"${h.bg === "#000000" ? ` opacity="0.6"` : ""}`;
+			if (grey) parts.push(`<defs><filter id="ov-grey"><feColorMatrix type="saturate" values="0"/></filter></defs>`);
+			parts.push(`<g color="${h.icon}" fill="${h.icon}"${grey}>${icon}</g>`);
+		}
+		parts.push(`<text x="72" y="134" font-size="18" font-weight="700" fill="${h.text}">${esc(wrap(v.note ?? v.agent ?? "", 13, 1)[0] ?? "")}</text>`);
+		if (v.count !== undefined) {
+			const n = v.count > 99 ? "99+" : String(v.count);
+			parts.push(`<circle cx="108" cy="48" r="17" fill="#30363d" stroke="${h.bg}" stroke-width="3"/>`);
+			parts.push(`<text x="108" y="${n.length > 2 ? 53 : 55}" font-size="${n.length > 2 ? 14 : 19}" font-weight="700" fill="#ffffff">${n}</text>`);
 		}
 	}
 	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><g font-family="sans-serif" text-anchor="middle">${parts.join("")}</g></svg>`;

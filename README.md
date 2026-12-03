@@ -16,7 +16,7 @@ sessions run, an **agent** runs them. The controller knows them only through the
 |---|---|
 | `plugin/src/plugin.ts` | Entry point and composition root: picks the UI, hosts and agents |
 | `plugin/src/controller.ts` | Environments (one watcher each, plus channels), keys, slots, windows, settings |
-| `plugin/src/core/` | Pure logic, no I/O: slot assignment, overview key settings and count, parsers (watcher lines, `sbx events`) |
+| `plugin/src/core/` | Pure logic, no I/O: slot assignment, overview key settings, parsers (watcher lines, `sbx events`) |
 | `plugin/src/ui/` | UI adapters: `plasma6.ts` (Konsole windows, KWin focus), `macos.ts` (Ghostty, iTerm2 or Terminal.app through `osascript`) |
 | `plugin/src/hosts/` | Host adapters: `sbx.ts` (Docker sandboxes), `local.ts` (this computer) |
 | `plugin/src/agents/` | Agent adapters: `claude.ts` (line agent: sessions through the watcher, `claude attach`), `codex.ts` (stream agent: `codex app-server proxy` channel, `codex resume`) |
@@ -77,6 +77,13 @@ Things that cost time to find out. Record new ones here.
   unless it is trusted, and for `$HOME` on every start. Set the key's folder to a trusted project.
 - **`codex agents` starts the Codex daemon** (no `--remote`), unlike the deck itself; once up, the watcher
   reports Codex up as usual. With `--remote unix://` it would only connect to a running one.
+- **Overview key red?** Its agent's harness died without cleaning up while the watcher saw it. Claude:
+  `daemon.status.json` names a dead `supervisorPid` (`claude daemon status`); Codex: the socket refuses
+  (`codex app-server daemon version`). A press restarts it (`claude agents` / `codex agents` start it).
+  Yellow: `claude auth status` / `codex login status` says not logged in.
+- **`claude daemon stop` refuses** the usual on-demand supervisor ("transient"); `--any` stops it cleanly.
+  Never test daemon stops or kills against your real `~/.claude` or `~/.codex`: they supervise live
+  background sessions. Use a throwaway `HOME` / `CODEX_HOME`.
 - **sbx timing:** a sandbox stops ~30 s after its last exec ends; idle execs are never timed out.
 - **Behaviour that stops on its own** (the deck letting go of a sandbox, a channel giving up) is a design
   decision: state its rules in `docs/install.md` and agree on them before building or changing it. When

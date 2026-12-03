@@ -95,10 +95,10 @@ kill "$SP" 2>/dev/null; for _ in $(seq 30); do kill -0 "$WP" 2>/dev/null || brea
 HOME=$T PATH="$T/bin:/usr/bin:/bin" CLAUDE_CONFIG_DIR=$C DECK_REFRESH=600 DECK_AGENTS=claude bash "$HERE/env.sh" > "$OUT" 2>&1 < "$T/stdin" & WP=$!
 settle
 mv "$T/bin/claude" "$T/claude.off"; sleep 2.5
-check "claude gone: absent" "$(grep '"t":"agents"' "$OUT" | tail -1)" '{"t":"agents","states":{"claude":"absent"}}'
+check "claude gone: absent" "$(grep '"t":"agents"' "$OUT" | tail -1)" '{"t":"agents","states":{"claude":"absent"},"health":{"claude":"offline"}}'
 snaps_before=$(snaps)
 mv "$T/claude.off" "$T/bin/claude"; sleep 2.5
-check "claude back: up" "$(grep '"t":"agents"' "$OUT" | tail -1)" '{"t":"agents","states":{"claude":"up"}}'
+check "claude back: up" "$(grep '"t":"agents"' "$OUT" | tail -1)" '{"t":"agents","states":{"claude":"up"},"health":{"claude":"offline"}}'
 check "claude back: its unchanged sessions reported again" "$(( $(snaps) - snaps_before ))" 1
 
 [ $fail = 0 ] && echo "notify: pass" || { echo "notify: FAIL"; exit 1; }

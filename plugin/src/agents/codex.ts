@@ -44,6 +44,10 @@ export class CodexAgent implements StreamAgent {
 	overviewArgv(): string[] {
 		return ["codex", "agents"];
 	}
+
+	stopArgv(): string[] {
+		return ["codex", "app-server", "daemon", "stop"];
+	}
 }
 
 class CodexChannel implements Channel {

@@ -47,6 +47,14 @@ const ui: UiAdapter =
 		? new MacUi({ terminal: await pickTerminal(), osascript: process.env.DECK_OSASCRIPT ?? "osascript" })
 		: new Plasma6Ui({ konsole: process.env.DECK_KONSOLE ?? "konsole", qdbus: process.env.DECK_QDBUS ?? "qdbus6" });
 
+// Each agent's icon for its overview keys: icons/agents/<agent>.svg, one-colour (currentColor), read once.
+const agentIcons = new Map<string, string>();
+for (const a of agents) {
+	try {
+		agentIcons.set(a.id, readFileSync(join(root, "icons", "agents", `${a.id}.svg`), "utf8"));
+	} catch {} // the renderer shows none
+}
+
 const client = new OpenDeckClient(args);
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 let pending: Persisted | undefined;
@@ -72,6 +80,7 @@ const controller = new Controller({
 	panelsStale: (contexts) => {
 		for (const c of contexts) toPanel(overviewUUID, c);
 	},
+	agentIcon: (id) => agentIcons.get(id),
 });
 
 /** The settings panel's view: settings (hosts on/off included), and the hosts and terminals it can offer. An

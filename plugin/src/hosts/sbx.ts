@@ -99,4 +99,10 @@ export class SbxHost implements HostAdapter {
 	interactiveArgv(env: string, argv: string[]): string[] {
 		return [this.sbx, "exec", "-it", env, ...argv];
 	}
+
+	/** `sbx stop`: the sandbox stops at once, with every exec into it (watcher, channels, windows). */
+	async stop(env: string): Promise<void> {
+		const r = await run([this.sbx, "stop", env], { timeoutSec: 60, killAfterSec: 5 });
+		if (r.code !== 0) throw new Error(`sbx stop ${env} failed (${r.code}): ${r.stderr.trim().slice(0, 200)}`);
+	}
 }

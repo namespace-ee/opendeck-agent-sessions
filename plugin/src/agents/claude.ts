@@ -22,4 +22,9 @@ export class ClaudeAgent implements LineAgent {
 	overviewArgv(): string[] {
 		return ["claude", "agents"];
 	}
+
+	/** The supervisor runs on demand ("transient"): plain `daemon stop` refuses it, --any stops it (measured, 2.1.335). */
+	stopArgv(): string[] {
+		return ["claude", "daemon", "stop", "--any"];
+	}
 }

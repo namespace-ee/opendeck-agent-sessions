@@ -35,6 +35,8 @@ interface AgentBase {
 	attachArgv(id: string): string[];
 	/** The agent's own interactive overview of its sessions, run in the environment (overview key). */
 	overviewArgv(): string[];
+	/** Stops the agent's harness (supervisor, daemon) in the environment; its sessions keep their state. */
+	stopArgv(): string[];
 }
 
 /** Its sessions come in the environment watcher's `snap` lines. */
