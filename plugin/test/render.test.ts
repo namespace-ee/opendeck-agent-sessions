@@ -68,6 +68,14 @@ test("placeSvg: nested with its viewBox; scripts, handlers and external links dr
 	assert.equal(placeSvg("not svg", 0, 0, 10), undefined);
 });
 
+test("placeSvg: the root's paint attributes stay (stroke icons); external url()s and look-alike names don't", () => {
+	const out = placeSvg('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap=\'round\' data-fill="x" opacity="url(http://evil/x)"><path d="M0 0"/></svg>', 0, 0, 10)!;
+	assert.match(out, /preserveAspectRatio="xMidYMid meet" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">/);
+	assert.doesNotMatch(out, /evil|fill="x"/);
+	assert.match(placeSvg('<svg stroke-width="2" width="10" height="20"><path/></svg>', 0, 0, 10)!, /viewBox="0 0 10 20"/, "stroke-width isn't the width");
+	assert.match(placeSvg('<svg viewBox="0 0 9 9" fill="url(#g)"><path/></svg>', 0, 0, 10)!, /fill="url\(#g\)"/, "an internal reference stays");
+});
+
 test("text is escaped", () => {
 	assert.match(svg(renderOverview({ agent: "A<b>", label: "x&y" })), /x&#38;y.*A&#60;b&#62;/);
 });
