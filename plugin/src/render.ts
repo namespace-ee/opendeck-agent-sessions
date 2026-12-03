@@ -75,11 +75,12 @@ export interface OverviewView {
 	note?: string;
 }
 
-/** Colours per health. Offline and online share the black of an unused key: only a problem colours it. `live`: the
- *  agent answers, so a coloured icon keeps its colours; otherwise it is drawn in grey. */
+/** Colours per health, all from the session keys' STYLE. Offline and online share the black of an unused key: only a
+ *  problem colours it. Online's icon is working's blue, offline's is offline's grey text. `live`: the agent answers,
+ *  so a coloured icon keeps its colours; otherwise it is drawn in grey. */
 const HEALTH: Record<AgentHealth, { bg: string; text: string; icon: string; live: boolean }> = {
-	offline: { bg: "#000000", text: "#e6edf3", icon: "#6e7681", live: false },
-	online: { bg: "#000000", text: "#e6edf3", icon: "#58a6ff", live: true },
+	offline: { bg: STYLE.empty.bg, text: STYLE.working.fg, icon: STYLE.offline.fg, live: false },
+	online: { bg: STYLE.empty.bg, text: STYLE.working.fg, icon: STYLE.working.bg, live: true },
 	crashed: { bg: STYLE.failed.bg, text: STYLE.failed.fg, icon: STYLE.failed.fg, live: false },
 	problem: { bg: STYLE.blocked.bg, text: STYLE.blocked.fg, icon: STYLE.blocked.fg, live: true },
 };
@@ -108,7 +109,8 @@ export function renderOverview(v: OverviewView): string {
 	const parts = [`<rect width="144" height="144" rx="16" fill="${h.bg}"/>`];
 	const icon = v.icon ? placeSvg(v.icon, ICON.x, ICON.y, ICON.size) : undefined;
 	if (v.label === undefined) {
-		parts.push(`<text x="72" y="66" font-size="20" fill="#8b949e">set up</text>`, `<text x="72" y="92" font-size="20" fill="#8b949e">in settings</text>`);
+		// In the session name's font, in offline's grey.
+		parts.push(`<text x="72" y="70" font-size="21" fill="${STYLE.offline.fg}">set up</text>`, `<text x="72" y="94" font-size="21" fill="${STYLE.offline.fg}">in settings</text>`);
 	} else {
 		// Rows as on a session key: where on top, which agent at the bottom; the icon between them. currentColor is the
 		// health colour; a coloured icon is drawn in grey while the agent doesn't answer.
@@ -117,15 +119,15 @@ export function renderOverview(v: OverviewView): string {
 		// answers; otherwise it goes grey, and dim on black so it reads as off.
 		if (icon) {
 			const coloured = !/currentColor/i.test(v.icon!);
-			const grey = h.live || !coloured ? "" : ` filter="url(#ov-grey)"${h.bg === "#000000" ? ` opacity="0.6"` : ""}`;
+			const grey = h.live || !coloured ? "" : ` filter="url(#ov-grey)"${h.bg === STYLE.empty.bg ? ` opacity="0.6"` : ""}`;
 			if (grey) parts.push(`<defs><filter id="ov-grey"><feColorMatrix type="saturate" values="0"/></filter></defs>`);
 			parts.push(`<g color="${h.icon}" fill="${h.icon}"${grey}>${icon}</g>`);
 		}
 		parts.push(`<text x="72" y="134" font-size="18" font-weight="700" fill="${h.text}">${esc(wrap(v.note ?? v.agent ?? "", 13, 1)[0] ?? "")}</text>`);
 		if (v.count !== undefined) {
 			const n = v.count > 99 ? "99+" : String(v.count);
-			parts.push(`<circle cx="108" cy="48" r="17" fill="#30363d" stroke="${h.bg}" stroke-width="3"/>`);
-			parts.push(`<text x="108" y="${n.length > 2 ? 53 : 55}" font-size="${n.length > 2 ? 14 : 19}" font-weight="700" fill="#ffffff">${n}</text>`);
+			parts.push(`<circle cx="108" cy="48" r="17" fill="${STYLE.offline.bg}" stroke="${h.bg}" stroke-width="3"/>`);
+			parts.push(`<text x="108" y="${n.length > 2 ? 53 : 55}" font-size="${n.length > 2 ? 14 : 19}" font-weight="700" fill="${STYLE.working.fg}">${n}</text>`);
 		}
 	}
 	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><g font-family="sans-serif" text-anchor="middle">${parts.join("")}</g></svg>`;

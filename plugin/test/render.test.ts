@@ -25,9 +25,9 @@ test("rows: where on top, the agent at the bottom; no bubble without a count", (
 test("health: black with a grey icon offline, blue online; red crashed; yellow problem", () => {
 	const v = { label: "local", agent: "Codex", icon: codex };
 	assert.equal(bg(renderOverview({ ...v, health: "offline" })), "#000000");
-	assert.equal(tint(renderOverview({ ...v, health: "offline" })), "#6e7681");
+	assert.equal(tint(renderOverview({ ...v, health: "offline" })), "#8b949e", "offline session keys' grey");
 	assert.equal(bg(renderOverview({ ...v, health: "online" })), "#000000");
-	assert.equal(tint(renderOverview({ ...v, health: "online" })), "#58a6ff");
+	assert.equal(tint(renderOverview({ ...v, health: "online" })), "#1f6feb", "working session keys' blue");
 	assert.equal(bg(renderOverview({ ...v, health: "crashed" })), "#da3633");
 	assert.equal(tint(renderOverview({ ...v, health: "crashed" })), "#ffffff");
 	assert.equal(bg(renderOverview({ ...v, health: "problem" })), "#d29922");

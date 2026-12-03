@@ -30,7 +30,7 @@ const row = (id: string, state: string) => ({ id, sessionId: `${id}-uuid`, name:
 const svg = (ctx: string) => Buffer.from(od.images.get(ctx)!.split(",")[1], "base64").toString();
 const bg = (ctx: string) => /<rect[^>]*fill="([^"]+)"/.exec(svg(ctx))?.[1];
 const tint = (ctx: string) => /<g color="([^"]+)"/.exec(svg(ctx))?.[1];
-const GREY = "#6e7681", BLUE = "#58a6ff";
+const GREY = "#8b949e", BLUE = "#1f6feb";
 
 let od: FakeOpenDeck;
 let supervisor: ChildProcess | undefined;

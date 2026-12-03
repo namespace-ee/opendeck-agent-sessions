@@ -34,7 +34,7 @@ const screen = (pid: number) => (existsSync(join(screens, `${pid}.txt`)) ? readF
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const press = (ctx: string) => { od.keyDown(ctx, od.overviewUUID); od.keyUp(ctx, od.overviewUUID); };
 const tint = (ctx: string) => /<g color="([^"]+)"/.exec(Buffer.from(od.images.get(ctx)!.split(",")[1], "base64").toString())?.[1];
-const BLUE = "#58a6ff";
+const BLUE = "#1f6feb";
 const windowOf = (target: string) => (od.globalSettings.windows as Record<string, string> | undefined)?.[`overview:${target}`];
 /** The real supervisor answers (`claude daemon status`: "control.sock: reachable"). */
 const claudeOnline = () => { try { return /reachable/.test(execFileSync("claude", ["daemon", "status"], { encoding: "utf8" })); } catch { return false; } };

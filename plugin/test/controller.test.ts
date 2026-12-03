@@ -623,7 +623,7 @@ test("started with a host off: its remembered keys are dropped at once and it is
 const flush = () => new Promise((res) => setImmediate(res));
 const wait = (ms: number) => new Promise((res) => setTimeout(res, ms));
 const target = (o: object = {}) => ({ host: "fh", env: "a", agent: "claude", count: false, folder: "", icon: "", ...o });
-const BLUE = 'color="#58a6ff"', GREY = 'color="#6e7681"';
+const BLUE = 'color="#1f6feb"', GREY = 'color="#8b949e"';
 const press = async (r: ReturnType<typeof setup>, ctx: string, holdMs = 0) => {
 	r.c.keyDown(ctx);
 	if (holdMs) await wait(holdMs);
