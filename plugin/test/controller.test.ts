@@ -359,6 +359,30 @@ test("a short press opens the UI on the host's interactive wrapper around the ag
 	r.c.stop();
 });
 
+test("a window's handle is kept until it is closed: a session that leaves its key and comes back finds its window", async () => {
+	const r = setup("running", { windowsStay: true });
+	r.c.keyAppeared("k0", 0, 0);
+	await running(r);
+	r.snap("working");
+	r.c.keyDown("k0");
+	r.c.keyUp("k0");
+	await new Promise((res) => setImmediate(res));
+	r.say({ t: "snap", agent: "claude", sessions: [] }); // gone from the agent: its key is freed
+	assert.equal(r.persisted().slots?.["s1-uuid"], undefined);
+	await r.c.tick();
+	assert.deepEqual(r.persisted().windows, { "s1-uuid": "w:1" }, "still open: kept");
+	r.snap("working"); // back
+	r.c.keyDown("k0");
+	r.c.keyUp("k0");
+	await new Promise((res) => setImmediate(res));
+	assert.equal(r.opened.length, 1, "not opened again");
+	assert.deepEqual(r.focused, ["w:1"]);
+	r.openWins.delete("w:1"); // the user closed it
+	await r.c.tick();
+	assert.deepEqual(r.persisted().windows, {}, "forgotten once found closed");
+	r.c.stop();
+});
+
 test("a press on an offline key attaches all the same: the host's wrapper starts a stopped sandbox", async () => {
 	const r = setup();
 	await running(r);
