@@ -3,13 +3,17 @@ import { originKey, isLive, type KeyPos, type KeyState, type Origin, type Sessio
 
 /** Per tracked session; persisted in the plugin's global settings. */
 export interface SlotEntry extends Origin {
-	/** Key index, or null once its key was released by the timeout (kept so it doesn't come straight back). */
+	/** Key index, or null once its key was released (timeout X, or taken off by the user; kept so it doesn't come
+	 *  straight back). */
 	slot: number | null;
 	id: string;
 	name: string;
 	state: KeyState;
 	/** Epoch ms when it last entered a non-live state; null while working/blocked. */
 	inactiveSince: number | null;
+	/** Taken off its key by the user while live (being stopped): gets none while still reported live; dropped once it
+	 *  is reported not live (its stop took) or its origin goes offline. */
+	dismissed?: true;
 }
 
 /** sessionId → entry. A plain object so it serializes as-is. */
@@ -43,6 +47,23 @@ export function swapSlots(slots: SlotMap, a: number, b: number): SlotMap {
 	return out;
 }
 
+/** Takes a session off its key (user gesture). It stays tracked, so it doesn't come back as new. A live one (being
+ *  stopped) is kept off until reported not live (`dismissed`); any other is simply released: live again, it competes
+ *  for a key. */
+export function dismissSlot(slots: SlotMap, sid: string): SlotMap {
+	const e = slots[sid];
+	if (!e || e.slot === null) return slots;
+	return { ...slots, [sid]: { ...e, slot: null, ...(isLive(e.state) && { dismissed: true as const }) } };
+}
+
+/** Undoes `dismissed` (its stop failed or did nothing): a live session competes for a free key again. */
+export function undismissSlot(slots: SlotMap, sid: string): SlotMap {
+	const e = slots[sid];
+	if (!e?.dismissed) return slots;
+	const { dismissed: _, ...rest } = e;
+	return { ...slots, [sid]: rest };
+}
+
 /** Keys ordered row by row, then by column. Index in the result = slot number. */
 export function orderSlots(keys: readonly KeyPos[]): KeyPos[] {
 	return [...keys].sort((a, b) => a.row - b.row || a.column - b.column);
@@ -68,17 +89,21 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 		const inactiveSince = isLive(state) ? null : isLive(e.state) || e.inactiveSince === null ? now : e.inactiveSince;
 		let slot = e.slot !== null && e.slot < slotCount ? e.slot : null;
 		if (slot !== null && inactiveSince !== null && now - inactiveSince >= timeoutMs) slot = null; // timed out
-		if (slot === null && s && isLive(state)) {
+		// A dismissal holds only while its session is still reported live: reported not live, its stop took; offline,
+		// it is no longer followed, so whatever it reports next (e.g. running again) counts as new news.
+		const dismissed = e.dismissed && s && isLive(state) ? { dismissed: true as const } : {};
+		if (slot === null && s && isLive(state) && !dismissed.dismissed) {
 			candidates.push(s); // released earlier, live again: competes for a free key below
 			continue;
 		}
 		if (slot === null && !s) {
 			// Released, and its origin is offline (e.g. right after a plugin start, before anything
 			// reported). Keep the entry unchanged, or the session would come back as "new" with a fresh X.
-			slots[sid] = { ...e, slot: null, state, inactiveSince };
+			const { dismissed: _, ...kept } = e;
+			slots[sid] = { ...kept, slot: null, state, inactiveSince };
 			continue;
 		}
-		slots[sid] = { slot, ...origin(e), id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince };
+		slots[sid] = { slot, ...origin(e), id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince, ...dismissed };
 		if (slot !== null) used.add(slot);
 	}
 

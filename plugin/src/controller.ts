@@ -3,8 +3,8 @@
 // watcher (watcher/env.sh with every agent's fragment), plus a channel per stream agent while it is up.
 // While a session key is visible, hosts are followed and every running environment watched. Otherwise only what a
 // visible overview key points at is (its host, its environment, its agent); with neither, nothing runs.
-import { assign, orderSlots, swapSlots, type SlotMap } from "./core/slots.ts";
-import { originKey, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
+import { assign, dismissSlot, orderSlots, swapSlots, undismissSlot, type SlotEntry, type SlotMap } from "./core/slots.ts";
+import { isLive, originKey, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
 import { isComplete, readOverview, targetKey, validateOverview, type OverviewSettings } from "./core/overview.ts";
 import { renderKey, renderOverview, type KeyView, type OverviewView } from "./render.ts";
 import type { EnvInfo, HostAdapter } from "./hosts/host.ts";
@@ -17,7 +17,7 @@ import type { UiAdapter, WindowRef } from "./ui/ui.ts";
 export interface Settings {
 	/** Spec: X, e.g. 30 min. A non-live session frees its key after X. */
 	timeoutMinutes: number;
-	/** Not in spec (default, to confirm): hold at least this long for a long press. */
+	/** Not in spec (default, to confirm): hold at least this long for a long press. Below the hold (3 s). */
 	longPressMs: number;
 	/** Host id → on/off (settings panel). A host missing from it is on. */
 	hosts: Record<string, boolean>;
@@ -31,12 +31,13 @@ type NumericSetting = Exclude<keyof Settings, "hosts" | "terminal">;
 /** Allowed range per numeric setting (the settings panel uses the same limits). */
 export const SETTING_LIMITS: Record<NumericSetting, [number, number]> = {
 	timeoutMinutes: [1, 1440],
-	longPressMs: [200, 3000],
+	longPressMs: [200, 2500], // below the 3 s hold, or a long press could never happen
 };
 
-/** Keeps known numeric keys with an integer value inside its range, booleans for known host ids (others are
- *  dropped) and a terminal the UI offers ("" = automatic); returns the clean part and what was rejected. */
-export function validateSettings(input: unknown, hostIds: readonly string[], terminalIds: readonly string[] = []): { ok: Partial<Settings>; rejected: string[] } {
+/** Keeps known numeric keys with an integer value inside its range (`clamp`: an integer outside it is brought into it,
+ *  as for saved settings whose range has since narrowed), booleans for known host ids (others are dropped) and a
+ *  terminal the UI offers ("" = automatic); returns the clean part and what was rejected. */
+export function validateSettings(input: unknown, hostIds: readonly string[], terminalIds: readonly string[] = [], clamp = false): { ok: Partial<Settings>; rejected: string[] } {
 	const ok: Partial<Settings> = {};
 	const rejected: string[] = [];
 	if (!input || typeof input !== "object") return { ok, rejected };
@@ -62,7 +63,7 @@ export function validateSettings(input: unknown, hostIds: readonly string[], ter
 		}
 		const lim = SETTING_LIMITS[k as NumericSetting];
 		if (!lim) continue;
-		if (typeof v === "number" && Number.isInteger(v) && v >= lim[0] && v <= lim[1]) ok[k as NumericSetting] = v;
+		if (typeof v === "number" && Number.isInteger(v) && (clamp || (v >= lim[0] && v <= lim[1]))) ok[k as NumericSetting] = Math.min(lim[1], Math.max(lim[0], v));
 		else rejected.push(`${k} must be ${lim[0]}–${lim[1]}`);
 	}
 	return { ok, rejected };
@@ -91,8 +92,9 @@ export interface Deps {
 	panelsStale?(contexts: string[]): void;
 	/** An agent's own icon (a whole SVG document), for its overview keys. */
 	agentIcon?(agent: string): string | undefined;
-	/** How long an overview key is held to stop its target (default 3 s). */
-	stopHoldMs?: number;
+	/** How long a key is held for its hold action (default 3 s): a session key takes its session off, an overview key
+	 *  stops its target. */
+	holdMs?: number;
 	ui: UiAdapter;
 }
 
@@ -160,10 +162,9 @@ export type KeyKindId = Key["kind"];
 
 type Gesture = "tap" | "long" | "hold";
 
-/** What differs between kinds of key when pressed. Every key: `tap` on release, `long` once held longPressMs. With
- *  `holdMs`, `hold` once held that long, and `long` then waits for the release (until then it may still become a hold). */
+/** What differs between kinds of key when pressed. Every key: `tap` released before longPressMs, `long` released after
+ *  it (on release: until then it may still become a hold), `hold` once held `holdMs` (the release then does nothing). */
 interface KeyKind {
-	holdMs?: number;
 	/** Two keys of this kind held together swap what they show. */
 	chord: boolean;
 	press(context: string, g: Gesture): Promise<void>;
@@ -173,7 +174,8 @@ interface Press {
 	kind: KeyKind;
 	at: number;
 	timer: ReturnType<typeof setTimeout> | undefined;
-	holdTimer?: ReturnType<typeof setTimeout>;
+	holdTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Held past longPressMs: released, it is a long press. */
 	long: boolean;
 	/** `hold` acted: the release does nothing. */
 	held?: boolean;
@@ -183,6 +185,8 @@ interface Press {
 export class Controller {
 	private keys = new Map<string, Key>();
 	private readonly kinds: Record<KeyKindId, KeyKind>;
+	/** Every key's hold time. */
+	private readonly holdMs: number;
 	/** Overview targets being stopped (their keys say so). */
 	private stopping = new Set<string>();
 	/** Overview keys whose settings panel is open: hosts are followed so it can list their environments. */
@@ -217,17 +221,19 @@ export class Controller {
 		this.hostById = new Map(d.hosts.map((h) => [h.id, h]));
 		this.agentById = new Map(d.agents.map((a) => [a.id, a]));
 		this.watcherRefreshMs = Math.max(1, Math.round((d.watcherRefreshMs ?? 180_000) / 1000)) * 1000;
+		this.holdMs = d.holdMs ?? 3000;
 		this.kinds = {
-			session: { chord: true, press: (c, g) => this.sessionPress(c, g === "long") },
-			// Hold: stop its target. Long: a fresh window, as on a session key.
-			overview: { chord: false, holdMs: d.stopHoldMs ?? 3000, press: (c, g) => (g === "hold" ? this.stopTarget(c) : this.openOverview(c, g === "long")) },
+			// Tap: its window. Long: a fresh window. Hold: take the session off the key (stopping it if it runs).
+			session: { chord: true, press: (c, g) => (g === "hold" ? this.dismissSession(c) : this.sessionPress(c, g === "long")) },
+			// The same for its target: the overview's window, a fresh one, and a hold stops the target.
+			overview: { chord: false, press: (c, g) => (g === "hold" ? this.stopTarget(c) : this.openOverview(c, g === "long")) },
 		};
 	}
 
 	/** Called once global settings arrive (or with {} if there are none). */
 	load(p: Persisted): void {
 		this.windows = p.windows ?? {};
-		this.settings = this.merge(DEFAULT_SETTINGS, validateSettings(p.settings, this.hostIds(), this.terminalIds()).ok);
+		this.settings = this.merge(DEFAULT_SETTINGS, validateSettings(p.settings, this.hostIds(), this.terminalIds(), true).ok);
 		this.slots = this.withoutDisabledHosts(p.slots ?? {}); // a disabled host's keys must never show, nor attach
 		this.ready = true;
 		this.d.log(
@@ -488,8 +494,7 @@ export class Controller {
 		void this.tick();
 	}
 
-	// Presses. One key: tap on release, long press once held for longPressMs; a kind of key with a hold stage acts on
-	// that once held for its holdMs, and its long press waits for the release (see KeyKind).
+	// Presses. One key: tap or long press on release, hold once held for holdMs (see KeyKind).
 	// Two keys of a chord kind held together (the second going down before the first's long press fired): both single
 	// actions are cancelled; if both are still held longPressMs after the second went down, the two keys
 	// swap their sessions (user decision; an exception to "a shown session never moves"). Released
@@ -499,12 +504,13 @@ export class Controller {
 		if (!key) return;
 		const kind = this.kinds[key.kind];
 		const held = kind.chord ? this.chordHeld() : [];
-		const entry: Press = { kind, at: this.d.now(), timer: undefined, long: false, chord: false };
+		const entry: Press = { kind, at: this.d.now(), timer: undefined, holdTimer: undefined, long: false, chord: false };
 		this.pressedAt.set(context, entry);
 
 		if (held.length === 1 && !held[0][1].long && !this.chord) {
 			const [other, op] = held[0];
 			clearTimeout(op.timer);
+			clearTimeout(op.holdTimer);
 			op.chord = entry.chord = true;
 			const timer = setTimeout(() => {
 				if (this.chord?.timer !== timer) return;
@@ -519,6 +525,7 @@ export class Controller {
 			if (this.chord) clearTimeout(this.chord.timer);
 			for (const [, p] of held) {
 				clearTimeout(p.timer);
+				clearTimeout(p.holdTimer);
 				p.chord = true;
 			}
 			entry.chord = true;
@@ -528,15 +535,12 @@ export class Controller {
 		entry.timer = setTimeout(() => {
 			if (this.pressedAt.get(context) !== entry || entry.chord) return;
 			entry.long = true;
-			if (!kind.holdMs) void kind.press(context, "long");
 		}, this.settings.longPressMs);
-		if (kind.holdMs) {
-			entry.holdTimer = setTimeout(() => {
-				if (this.pressedAt.get(context) !== entry) return;
-				entry.held = true;
-				void kind.press(context, "hold");
-			}, kind.holdMs);
-		}
+		entry.holdTimer = setTimeout(() => {
+			if (this.pressedAt.get(context) !== entry || entry.chord) return;
+			entry.held = true;
+			void kind.press(context, "hold");
+		}, this.holdMs);
 	}
 
 	keyUp(context: string): void {
@@ -550,9 +554,7 @@ export class Controller {
 			if (this.chordHeld().length === 0) this.chord = undefined;
 			return;
 		}
-		if (p.held) return;
-		if (!p.long) void p.kind.press(context, "tap");
-		else if (p.kind.holdMs) void p.kind.press(context, "long"); // it waited for the release
+		if (!p.held) void p.kind.press(context, p.long ? "long" : "tap");
 	}
 
 	/** Keys being held that can form a chord. */
@@ -583,6 +585,43 @@ export class Controller {
 	private async sessionPress(context: string, fresh: boolean): Promise<void> {
 		const hit = this.sessionAt(context);
 		if (hit) await this.toWindow(hit[0], fresh, () => this.open(hit[0]));
+	}
+
+	/** Session key held: takes its session off the key and closes its window. One that runs (working, blocked) is
+	 *  stopped, never removed: it can be attached again (overview key); if the stop fails, it is put back. One that
+	 *  doesn't run (done, failed, stopped, offline) is only taken off: offline, reaching it would wake its sandbox. */
+	private async dismissSession(context: string): Promise<void> {
+		const hit = this.sessionAt(context);
+		if (!hit) return;
+		const [sid, e] = hit;
+		const where = `${originKey(e)}: ${e.name}`;
+		if (this.opening.has(sid)) return this.d.log(`${where}: its window is opening, not taken off`);
+		this.slots = dismissSlot(this.slots, sid);
+		this.closeWindow(sid);
+		this.d.log(`${where}: taken off its key`);
+		this.save();
+		this.update();
+		if (!isLive(e.state)) return;
+		try {
+			await this.stopSession(e);
+			this.d.log(`${where}: stopped`);
+		} catch (err) {
+			this.d.log(`${where}: stop failed, put back: ${err instanceof Error ? err.message : String(err)}`);
+			this.slots = undismissSlot(this.slots, sid);
+			this.save();
+			this.update();
+		}
+	}
+
+	/** Stops one session through its agent: a line agent's command in its environment, a stream agent's channel.
+	 *  Rejects if it can't be reached or the agent didn't stop it. */
+	private async stopSession(e: SlotEntry): Promise<void> {
+		const env = this.envs.get(`${e.host}/${e.env}`);
+		const r = env?.agents.find((a) => a.agent.id === e.agent);
+		if (!env || !r?.online) throw new Error("not reachable");
+		if (r.agent.kind === "line") return env.host.exec(env.info.name, r.agent.stopSessionArgv(e.id));
+		if (!r.channel) throw new Error("no channel");
+		return r.channel.stopSession(e.id);
 	}
 
 	/** A key's window, by its key in `windows`: focus it if it is open, else (or `fresh`: after closing it) open one. */

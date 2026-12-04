@@ -24,8 +24,8 @@ mkdirSync(home); // a sandbox has its $HOME: the watcher is copied in under it
 const logLines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
 
 const THREAD = "01a217fd-0000-7000-8000-000000000001";
-const setThreads = (status: object | null) =>
-	writeFileSync(threadsFile, JSON.stringify(status ? [{ id: THREAD, name: "Write about bridges", preview: "Write about bridges", createdAt: 2, updatedAt: 2, originator: "codex-tui", status }] : []));
+const setThreads = (status: object | null, extra: object = {}) =>
+	writeFileSync(threadsFile, JSON.stringify(status ? [{ id: THREAD, name: "Write about bridges", preview: "Write about bridges", createdAt: 2, updatedAt: 2, originator: "codex-tui", status, ...extra }] : []));
 
 /** Fake proxies started by this suite (other suites run the same fake with another threads file). */
 function ourProxies(): number {
@@ -131,6 +131,26 @@ test("daemon killed: the next ping ends the channel, the key goes offline, the w
 	await daemonUp();
 	await od.waitFor(() => od.label("k01") === "working", 5000, "Codex key back on the same key");
 	assert.equal(count("codex app-server daemon start"), 0, "the deck never started a daemon");
+});
+
+test("the Codex key held 3 s with no turn listed in progress: nothing is interrupted, and the session is put back on its key", async () => {
+	setThreads({ type: "active", activeFlags: [] }, { fakeNoTurn: true });
+	const putBack = () => od.stderr.split("stop failed, put back: no turn in progress").length - 1;
+	od.keyDown("k01");
+	await od.waitFor(() => putBack() === 1, 5000, "stop failed, put back");
+	od.keyUp("k01");
+	await od.waitFor(() => od.label("k01") === "working", 3000, "back on k01");
+	assert.equal(logLines().filter((l) => l.startsWith("codex rpc turn/interrupt")).length, 0, "nothing interrupted");
+	setThreads({ type: "active", activeFlags: [] });
+});
+
+test("the Codex key held 3 s: its turn in progress is interrupted (the thread stays, done), its key empties", async () => {
+	od.keyDown("k01");
+	await od.waitFor(() => count(`codex rpc turn/interrupt ${THREAD} turn-${THREAD}`) === 1, 5000, "turn interrupted");
+	od.keyUp("k01");
+	await od.waitFor(() => od.label("k01") === "", 3000, "k01 empty");
+	assert.equal((JSON.parse(readFileSync(threadsFile, "utf8")) as Array<{ status: { type: string } }>)[0].status.type, "idle", "kept, idle");
+	assert.equal(od.label("k00"), "working", "Claude key untouched");
 });
 
 test("killing the plugin (SIGKILL) also ends the Codex proxy", async () => {

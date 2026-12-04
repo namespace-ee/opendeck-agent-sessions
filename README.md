@@ -3,7 +3,8 @@
 An OpenDeck plugin for KDE Plasma (Wayland) and macOS: a block of keys shows the coding-agent sessions (Claude Code
 background sessions, Codex sessions) of every running Docker sandbox (`sbx`) and of this computer, one session per key,
 coloured by state. A short press focuses the session's terminal window (Konsole; on macOS Ghostty, iTerm2 or
-Terminal.app) or opens one attached to it; a long press replaces that window.
+Terminal.app) or opens one attached to it; a long press replaces that window; held 3 s, the session leaves its key
+(stopped if it runs, never removed).
 
 Spec: `docs/spec.md` (goal, requirements, design, what is verified and open). Research and measurements behind it: `docs/`.
 

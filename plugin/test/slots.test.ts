@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assign, orderSlots, swapSlots, type SlotMap } from "../src/core/slots.ts";
+import { assign, dismissSlot, orderSlots, swapSlots, undismissSlot, type SlotMap } from "../src/core/slots.ts";
 import { originKey, type Session, type SessionState } from "../src/core/types.ts";
 
 const MIN = 60_000;
@@ -24,6 +24,30 @@ test("swapSlots exchanges two keys' sessions; an empty key takes the other's ses
 	assert.deepEqual([slotOf(moved, a1), slotOf(moved, a2)], [1, 3]);
 	const r2 = run(moved, [a1, a2], 1);
 	assert.deepEqual([slotOf(r2.slots, a1), slotOf(r2.slots, a2)], [1, 3], "assign keeps the swapped places");
+});
+
+test("dismissSlot: off its key and kept off while still reported live; reported not live, or its origin offline, it comes back once it runs", () => {
+	const a1 = s("a", 1), a2 = s("a", 2);
+	const d = dismissSlot(run({}, [a1]).slots, a1.sessionId);
+	assert.deepEqual([slotOf(d, a1), d[a1.sessionId].dismissed], [null, true]);
+	assert.equal(dismissSlot(d, a1.sessionId), d, "already off its key: unchanged");
+	const r1 = run(d, [a1, a2], 1);
+	assert.deepEqual([slotOf(r1.slots, a1), slotOf(r1.slots, a2)], [null, 0], "still live: no key; its old key goes to another");
+	const stopped = run(r1.slots, [{ ...a1, state: "stopped" }, a2], 2).slots;
+	assert.equal(stopped[a1.sessionId].dismissed, undefined, "reported stopped: the dismissal took");
+	assert.equal(slotOf(run(stopped, [a1, a2], 3).slots, a1), 1, "live again (resumed): back on a free key");
+
+	const off = run(r1.slots, [], 2, 4, new Set()).slots; // its origin went offline before any stop was reported
+	assert.equal(off[a1.sessionId].dismissed, undefined, "no longer followed: the mark goes");
+	assert.equal(slotOf(run(off, [a1, a2], 3).slots, a1), 1, "reported running when back: on a key again");
+});
+
+test("dismissSlot on a session that doesn't run: simply released (no flag); undismissSlot puts a live one back in the running", () => {
+	const d1 = s("d", 1, "done"), a1 = s("a", 1);
+	const done = run(run({}, [{ ...d1, state: "working" }]).slots, [d1], 1).slots;
+	assert.deepEqual(dismissSlot(done, d1.sessionId)[d1.sessionId], { ...done[d1.sessionId], slot: null });
+	const off = dismissSlot(run({}, [a1]).slots, a1.sessionId);
+	assert.equal(slotOf(run(undismissSlot(off, a1.sessionId), [a1], 1).slots, a1), 0, "its stop failed: back on a key");
 });
 
 test("orderSlots reads row by row", () => {
