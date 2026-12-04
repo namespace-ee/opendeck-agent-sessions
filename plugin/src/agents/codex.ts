@@ -1,7 +1,8 @@
 // Codex agent: a stream agent. watcher/codex.sh reports it up while its daemon answers; the channel is then
 // `codex app-server proxy`, which relays the daemon's socket (WebSocket, JSON-RPC) over stdio. The channel reads
 // loaded threads, then follows the broadcast status notifications. Attach: `codex resume <id> --remote unix://`
-// (reloads an unloaded thread; closing the window leaves the thread running).
+// (reloads an unloaded thread; closing the window leaves the thread running). Stop one session: interrupt its turn in
+// progress (the thread stays, idle).
 import { randomBytes } from "node:crypto";
 import { CodexModel, type ThreadInfo } from "../core/codex.ts";
 import { RpcClient } from "../core/jsonrpc.ts";
@@ -85,6 +86,15 @@ class CodexChannel implements Channel {
 	stop(): void {
 		this.clearTimers();
 		this.p.stop(); // the proxy reads EOF and exits
+	}
+
+	/** Interrupts the thread's turn in progress, if any (the latest turn: the list is newest first by default). */
+	async stopSession(id: string): Promise<void> {
+		if (this.ended) throw new Error("channel ended");
+		const turns = await this.rpc.request<{ data?: Array<{ id: string; status?: string }> }>("thread/turns/list", { threadId: id, limit: 1, itemsView: "notLoaded" });
+		const turn = turns?.data?.[0];
+		if (turn?.status !== "inProgress") return;
+		await this.rpc.request("turn/interrupt", { threadId: id, turnId: turn.id });
 	}
 
 	private clearTimers(): void {

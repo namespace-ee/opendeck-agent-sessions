@@ -136,10 +136,16 @@ The plugin log says when: `no key visible: stopping everything`, `a key is visib
 
 - Short press: focus the session's Konsole window, or open one attached to it. On an offline key too:
   that starts its sandbox if it was stopped, and brings the session back.
-- Long press (hold ≥ 600 ms by default): close that window and open a fresh attach.
+- Long press (hold ≥ 600 ms by default, acts on release): close that window and open a fresh attach.
+- Hold 3 s: take the session off its key and close its window. A session that runs (working, blocked) is
+  stopped first (`claude stop`, or for Codex its turn is interrupted), never removed: its conversation is kept,
+  the overview key or `claude attach` / `codex resume` brings it back, and once it runs again it gets a key
+  like any new session. Until it is seen stopped it stays off the deck. An offline key is only taken off: its
+  sandbox is not woken.
 - Swap two keys: press two Agent session keys together (the second within the long-press time) and
   hold both for the long-press time. Their sessions swap places; onto an empty key, the session moves
-  there. Released earlier, nothing happens. The new places stick like any other.
+  there. Released earlier, nothing happens. The new places stick like any other. Held past 3 s it is still a
+  swap: neither key is taken off.
 - Windows opened by the plugin are titled `<sandbox> • <session name> • <state>` and the title follows
   the session (state changes, `/rename`). While the session is blocked, the window's taskbar entry is
   highlighted without taking focus.
@@ -191,7 +197,7 @@ Click any Agent session key (or an Agent overview key, below its own settings); 
 | Show sessions from: Docker sandboxes (sbx) | on | on/off |
 | Show sessions from: This computer | on | on/off |
 | Free key after (X), minutes | 30 | 1–1440 |
-| Long press after, ms | 600 | 200–3000 |
+| Long press after, ms | 600 | 200–2500 |
 
 Turning a source off frees its sessions' keys at once and stops following it (for sbx: no `sbx` call at
 all, so its sandboxes can sleep); windows already open stay. Turned back on, it is followed again at once.

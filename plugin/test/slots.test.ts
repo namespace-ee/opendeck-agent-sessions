@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assign, orderSlots, swapSlots, type SlotMap } from "../src/core/slots.ts";
+import { assign, dismissSlot, orderSlots, swapSlots, type SlotMap } from "../src/core/slots.ts";
 import { originKey, type Session, type SessionState } from "../src/core/types.ts";
 
 const MIN = 60_000;
@@ -24,6 +24,20 @@ test("swapSlots exchanges two keys' sessions; an empty key takes the other's ses
 	assert.deepEqual([slotOf(moved, a1), slotOf(moved, a2)], [1, 3]);
 	const r2 = run(moved, [a1, a2], 1);
 	assert.deepEqual([slotOf(r2.slots, a1), slotOf(r2.slots, a2)], [1, 3], "assign keeps the swapped places");
+});
+
+test("dismissSlot: off its key and kept off while live, also while offline; reported not live, live again later competes as usual", () => {
+	const a1 = s("a", 1), a2 = s("a", 2);
+	const d = dismissSlot(run({}, [a1]).slots, a1.sessionId);
+	assert.deepEqual([slotOf(d, a1), d[a1.sessionId].dismissed], [null, true]);
+	assert.equal(dismissSlot(d, a1.sessionId), d, "already off its key: unchanged");
+	const r1 = run(d, [a1, a2], 1);
+	assert.deepEqual([slotOf(r1.slots, a1), slotOf(r1.slots, a2)], [null, 0], "still live: no key; its old key goes to another");
+	const off = run(r1.slots, [a2], 2, 4, new Set()).slots; // its origin went offline
+	assert.equal(off[a1.sessionId].dismissed, true, "offline proves nothing");
+	const stopped = run(off, [{ ...a1, state: "stopped" }, a2], 3).slots;
+	assert.equal(stopped[a1.sessionId].dismissed, undefined, "reported stopped: the dismissal took");
+	assert.equal(slotOf(run(stopped, [a1, a2], 4).slots, a1), 1, "live again (resumed): back on a free key");
 });
 
 test("orderSlots reads row by row", () => {

@@ -3,13 +3,16 @@ import { originKey, isLive, type KeyPos, type KeyState, type Origin, type Sessio
 
 /** Per tracked session; persisted in the plugin's global settings. */
 export interface SlotEntry extends Origin {
-	/** Key index, or null once its key was released by the timeout (kept so it doesn't come straight back). */
+	/** Key index, or null once its key was released (timeout X, or taken off by the user; kept so it doesn't come
+	 *  straight back). */
 	slot: number | null;
 	id: string;
 	name: string;
 	state: KeyState;
 	/** Epoch ms when it last entered a non-live state; null while working/blocked. */
 	inactiveSince: number | null;
+	/** Taken off its key by the user: gets none while live, until it has been reported not live (its stop took). */
+	dismissed?: true;
 }
 
 /** sessionId → entry. A plain object so it serializes as-is. */
@@ -43,6 +46,13 @@ export function swapSlots(slots: SlotMap, a: number, b: number): SlotMap {
 	return out;
 }
 
+/** Takes a session off its key (user gesture). It stays tracked, so it doesn't come back as new; see `dismissed`. */
+export function dismissSlot(slots: SlotMap, sid: string): SlotMap {
+	const e = slots[sid];
+	if (!e || e.slot === null) return slots;
+	return { ...slots, [sid]: { ...e, slot: null, dismissed: true } };
+}
+
 /** Keys ordered row by row, then by column. Index in the result = slot number. */
 export function orderSlots(keys: readonly KeyPos[]): KeyPos[] {
 	return [...keys].sort((a, b) => a.row - b.row || a.column - b.column);
@@ -68,7 +78,9 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 		const inactiveSince = isLive(state) ? null : isLive(e.state) || e.inactiveSince === null ? now : e.inactiveSince;
 		let slot = e.slot !== null && e.slot < slotCount ? e.slot : null;
 		if (slot !== null && inactiveSince !== null && now - inactiveSince >= timeoutMs) slot = null; // timed out
-		if (slot === null && s && isLive(state)) {
+		// Reported not live: a dismissal has taken; offline proves nothing (the session may still run).
+		const dismissed = e.dismissed && !(s && !isLive(state)) ? { dismissed: true as const } : {};
+		if (slot === null && s && isLive(state) && !dismissed.dismissed) {
 			candidates.push(s); // released earlier, live again: competes for a free key below
 			continue;
 		}
@@ -78,7 +90,7 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 			slots[sid] = { ...e, slot: null, state, inactiveSince };
 			continue;
 		}
-		slots[sid] = { slot, ...origin(e), id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince };
+		slots[sid] = { slot, ...origin(e), id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince, ...dismissed };
 		if (slot !== null) used.add(slot);
 	}
 

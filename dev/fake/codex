@@ -7,6 +7,8 @@
 //                                     Threads come from the JSON file $DECK_FAKE_CODEX_THREADS (array of Thread
 //                                     objects with `status`); edits to it are broadcast like the real daemon does
 //                                     (thread/started, thread/status/changed, thread/closed). No file: no threads.
+//                                     An active thread has one turn in progress; turn/interrupt makes it idle in the
+//                                     file (and is recorded as `codex rpc turn/interrupt <thread> <turn>`).
 //   codex login status              → "Logged in using ChatGPT"; $DECK_FAKE_CODEX_LOGIN=out: "Not logged in", exit 1;
 //                                     =hang: never answers
 //   anything else (e.g. resume)     → recorded, exit 0
@@ -69,6 +71,21 @@ function answer(m) {
 		case "thread/read": {
 			const t = threads.find((x) => x.id === m.params?.threadId);
 			return t ? send({ id: m.id, result: { thread: t } }) : send({ id: m.id, error: { code: -32600, message: "no such thread" } });
+		}
+		case "thread/turns/list": {
+			const t = threads.find((x) => x.id === m.params?.threadId);
+			const data = t ? [{ id: `turn-${t.id}`, items: [], status: t.status?.type === "active" ? "inProgress" : "completed" }] : [];
+			return send({ id: m.id, result: { data, nextCursor: null } });
+		}
+		case "turn/interrupt": {
+			const { threadId, turnId } = m.params ?? {};
+			try { fs.appendFileSync(process.env.DECK_FAKE_LOG || "/dev/null", `codex rpc turn/interrupt ${threadId} ${turnId}\n`); } catch {}
+			const all = read();
+			const t = all.find((x) => x.id === threadId);
+			if (!t || t.status?.type !== "active" || turnId !== `turn-${threadId}`) return send({ id: m.id, error: { code: -32600, message: "no turn in progress" } });
+			t.status = { type: "idle" };
+			fs.writeFileSync(file, JSON.stringify(all));
+			return send({ id: m.id, result: {} });
 		}
 		default: if (m.id !== undefined) send({ id: m.id, error: { code: -32601, message: `fake: ${m.method}` } });
 	}

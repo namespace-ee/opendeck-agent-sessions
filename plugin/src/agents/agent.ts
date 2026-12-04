@@ -23,6 +23,8 @@ export interface ChannelOptions {
 
 export interface Channel {
 	stop(): void;
+	/** Stops one session's running work; the session itself is kept. Rejects if the agent refused or the channel ended. */
+	stopSession(id: string): Promise<void>;
 }
 
 interface AgentBase {
@@ -43,6 +45,8 @@ interface AgentBase {
 export interface LineAgent extends AgentBase {
 	readonly kind: "line";
 	sessions(raw: unknown): AgentSession[];
+	/** Command that stops one session, run in the environment; the session itself is kept (it can be attached again). */
+	stopSessionArgv(id: string): string[];
 }
 
 /** Has a channel of its own, opened while the environment watcher reports it up. */

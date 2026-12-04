@@ -200,6 +200,19 @@ test("claude rm frees the key at once", async () => {
 	assert.equal(od.label("k01"), "blocked");
 });
 
+test("a session key held 3 s: claude stop (not rm), its key empties and stays empty while it is still listed live", async () => {
+	const others = od.label("k02");
+	od.keyDown("k01");
+	await od.waitFor(() => logLines().includes("claude stop bbbb2222"), 5000, "claude stop");
+	od.keyUp("k01");
+	await od.waitFor(() => od.label("k01") === "", 3000, "k01 empty");
+	assert.ok(!logLines().some((l) => l.startsWith("claude rm")), "never removed");
+	setAgents([row("bbbb2222", 2000, "blocked"), row("cccc3333", 500, "working")]); // still listed blocked (fake stop)
+	await new Promise((r) => setTimeout(r, 500));
+	assert.equal(od.label("k01"), "", "doesn't come back while live");
+	assert.equal(od.label("k02"), others, "other keys keep their place");
+});
+
 test("a newly placed key gets its image twice (again ~0.5 s later, for OpenDeck's setup race)", async () => {
 	const sets = () => od.sent.filter((m) => m.event === "setImage" && m.context === "knew").length;
 	od.send({ event: "willAppear", action: od.actionUUID, context: "knew", device: "vd", payload: { settings: {}, coordinates: { row: 3, column: 0 }, controller: "Keypad", state: 0 } });
@@ -228,7 +241,7 @@ test("settings panel: shows current settings, saves a change, rejects out-of-ran
 	od.send({ event: "sendToPlugin", action: od.actionUUID, context: "k00", payload: { type: "set", settings: { longPressMs: 50 } } });
 	await od.waitFor(() => toPI().length >= 3, 3000, "reject reply");
 	const p = toPI()[2].payload as { error?: string; settings: { longPressMs: number } };
-	assert.match(p.error ?? "", /longPressMs must be 200–3000/);
+	assert.match(p.error ?? "", /longPressMs must be 200–2500/);
 	assert.equal(p.settings.longPressMs, 600, "unchanged");
 });
 

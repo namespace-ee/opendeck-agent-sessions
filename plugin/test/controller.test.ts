@@ -18,7 +18,7 @@ interface FakeChannel { agent: string; env: string; sink: ChannelSink; alive: bo
 const session = (id: string, state: string): AgentSession => ({ id, sessionId: `${id}-uuid`, name: id, startedAt: 1, state: state as SessionState });
 
 /** Agents: "claude" is a line agent, "codex" a stream agent (as the real ones). */
-function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: number; watcherRefreshMs?: number; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean; quietFollow?: boolean; terminals?: string[]; windowsStay?: boolean; panelsStale?: (c: string[]) => void; agentIcon?: (id: string) => string | undefined; stopHoldMs?: number; hostStop?: (env: string) => Promise<void> } = {}) {
+function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: number; watcherRefreshMs?: number; slowStop?: boolean; hosts?: string[]; watcherDirFails?: boolean; quietFollow?: boolean; terminals?: string[]; windowsStay?: boolean; panelsStale?: (c: string[]) => void; agentIcon?: (id: string) => string | undefined; holdMs?: number; hostStop?: (env: string) => Promise<void> } = {}) {
 	const terminalSet: string[] = [];
 	const ids = opts.agents ?? ["claude"];
 	let now = 1_000_000;
@@ -37,6 +37,8 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 	const opened: Array<{ title: string; argv: string[]; cwd?: string }> = [];
 	/** Short commands run in an environment; `done` ends one (non-zero: it failed). */
 	const execs: Array<{ env: string; argv: string[]; done: (code?: number) => void }> = [];
+	/** Sessions a stream agent's channel was asked to stop: "env:agent:id". */
+	const sessionStops: string[] = [];
 	let persisted: Persisted = {};
 	const mkHost = (hid: string): HostAdapter => ({
 		id: hid,
@@ -82,14 +84,17 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 					const ch: FakeChannel = { agent: id, env, sink, alive: true, silent: false, exit: (c) => { if (!ch.alive) return; ch.alive = false; sink.exit(c); } };
 					channels.push(ch);
 					// slowStop: like a real proxy, it exits a moment after being told to (the test calls exit)
-					return { stop: () => { stopped.push(`${env}:${id}`); if (!opts.slowStop) ch.exit(143); } };
+					return {
+						stop: () => { stopped.push(`${env}:${id}`); if (!opts.slowStop) ch.exit(143); },
+						stopSession: async (sid) => void sessionStops.push(`${env}:${id}:${sid}`),
+					};
 				},
 				attachArgv: (sid) => [`${id}-attach`, sid],
 				name: id.toUpperCase(),
 				overviewArgv: () => [id, "agents"],
 				stopArgv: () => [id, "app-server", "daemon", "stop"],
 			}
-			: { id, kind: "line", name: id.toUpperCase(), sessions: (raw) => raw as AgentSession[], attachArgv: (sid) => [`${id}-attach`, sid], overviewArgv: () => [id, "agents"], stopArgv: () => [id, "daemon", "stop", "--any"] };
+			: { id, kind: "line", name: id.toUpperCase(), sessions: (raw) => raw as AgentSession[], attachArgv: (sid) => [`${id}-attach`, sid], overviewArgv: () => [id, "agents"], stopArgv: () => [id, "daemon", "stop", "--any"], stopSessionArgv: (sid) => [id, "stop", sid] };
 	const openWins = new Set<string>(); // what the fake UI shows as open
 	const focused: string[] = [];
 	const closed: string[] = [];
@@ -122,7 +127,7 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 		ui,
 		panelsStale: opts.panelsStale,
 		agentIcon: opts.agentIcon ?? (() => '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M2 2h20v20z"/></svg>'),
-		stopHoldMs: opts.stopHoldMs,
+		holdMs: opts.holdMs,
 	};
 	const c = new Controller(deps);
 	/** A line from the environment watcher (readline handles it synchronously). */
@@ -134,7 +139,7 @@ function setup(status = "running", opts: { agents?: string[]; heartbeatMs?: numb
 		else say({ t: "snap", agent: agentId, sessions: [session(id, state)] });
 	};
 	return {
-		c, started, startedOn, stopped, watchers, channels, opened, execs, say, agents, snap, terminalSet, focused, closed, keySettings, openWins,
+		c, started, startedOn, stopped, watchers, channels, opened, execs, sessionStops, say, agents, snap, terminalSet, focused, closed, keySettings, openWins,
 		/** The texts drawn on a key. */
 		texts: (ctx: string) => {
 			const img = images.get(ctx);
@@ -748,7 +753,7 @@ test("overview key: a custom icon replaces the agent's; else the agent's own", a
 });
 
 test("overview key presses: short opens, then focuses; long (on release) replaces the window; kept in the shared window map", async () => {
-	const r = setup("running", { windowsStay: true, stopHoldMs: 2000 });
+	const r = setup("running", { windowsStay: true, holdMs: 2000 });
 	r.c.load({ settings: { longPressMs: 200 } });
 	r.c.keyAppeared("o1", 3, 0, "overview", target());
 	await press(r, "o1");
@@ -798,7 +803,7 @@ test("overview key: two keys with the same target share one window; its handle o
 test("overview key held: a sandbox host stops the sandbox ('stopping…' meanwhile); nothing opens on release", async () => {
 	let finish!: () => void;
 	const stops: string[] = [];
-	const r = setup("running", { windowsStay: true, stopHoldMs: 150, hostStop: (env) => { stops.push(env); return new Promise<void>((res) => (finish = res)); } });
+	const r = setup("running", { windowsStay: true, holdMs: 150, hostStop: (env) => { stops.push(env); return new Promise<void>((res) => (finish = res)); } });
 	r.c.load({ settings: { longPressMs: 100 } });
 	r.c.keyAppeared("o1", 3, 0, "overview", target());
 	await press(r, "o1");
@@ -819,7 +824,7 @@ test("overview key held: a sandbox host stops the sandbox ('stopping…' meanwhi
 });
 
 test("overview key held on a host that can't stop its environment: only the agent's harness is stopped", async () => {
-	const r = setup("running", { stopHoldMs: 100 });
+	const r = setup("running", { holdMs: 100 });
 	r.c.load({ settings: { longPressMs: 50 } });
 	r.c.keyAppeared("o1", 3, 0, "overview", target());
 	await r.c.tick();
@@ -932,5 +937,100 @@ test("a host turned off: its overview key goes offline and stops watching; a pre
 	assert.deepEqual(r.followed(), []);
 	await press(r, "o1");
 	assert.equal(r.opened.length, 1);
+	r.c.stop();
+});
+
+// ── session key held: off its key ─────────────────────────────────────
+
+const slotOf = (r: ReturnType<typeof setup>, id: string) => r.persisted().slots?.[`${id}-uuid`];
+
+test("session key: a long press acts on release; held: off its key, window closed, a running session stopped (kept), off while still live; stopped then resumed, back on a key", async () => {
+	const r = setup("running", { windowsStay: true, holdMs: 400 });
+	r.c.keyAppeared("k0", 0, 0);
+	await running(r);
+	r.c.updateSettings({ longPressMs: 200 });
+	r.snap("working");
+	await press(r, "k0");
+	r.c.keyDown("k0");
+	await wait(300);
+	assert.deepEqual(r.closed, [], "a long press acts on release (the hold may still follow)");
+	r.c.keyUp("k0");
+	await flush();
+	assert.deepEqual(r.closed, ["w:1"], "long press: a fresh window");
+	assert.equal(r.opened.length, 2);
+
+	r.c.keyDown("k0");
+	await wait(450);
+	assert.deepEqual(r.closed, ["w:1", "w:2"], "its window closed");
+	assert.equal(slotOf(r, "s1")?.slot, null, "off its key");
+	assert.equal(slotOf(r, "s1")?.dismissed, true);
+	assert.deepEqual(r.persisted().windows, {});
+	assert.deepEqual(r.execs.map((x) => [x.env, ...x.argv]), [["a", "claude", "stop", "s1"]], "stopped, not removed");
+	r.c.keyUp("k0");
+	await flush();
+	assert.equal(r.opened.length, 2, "release after a hold opens nothing");
+	r.execs[0].done();
+	await flush();
+
+	r.snap("working"); // the stop hasn't shown yet
+	assert.equal(slotOf(r, "s1")?.slot, null, "still live: doesn't come back");
+	r.snap("stopped");
+	assert.equal(slotOf(r, "s1")?.dismissed, undefined, "seen stopped: an ordinary released session");
+	r.snap("working"); // attached again and running
+	assert.equal(slotOf(r, "s1")?.slot, 0, "live again: back on a key");
+	r.c.stop();
+});
+
+test("session key held: a stream agent's session is stopped through its channel", async () => {
+	const r = setup("running", { agents: ["codex"], holdMs: 100 });
+	await running(r);
+	r.snap("blocked", "x1", "codex");
+	r.c.keyDown("k0");
+	await wait(150);
+	assert.deepEqual(r.sessionStops, ["a:codex:x1"]);
+	assert.deepEqual(r.execs, [], "no command in the environment");
+	assert.equal(slotOf(r, "x1")?.slot, null);
+	r.c.keyUp("k0");
+	r.c.stop();
+});
+
+test("session key held on a session that doesn't run (done, offline): only off its key; nothing stopped, no sandbox woken", async () => {
+	const r = setup("running", { holdMs: 100 });
+	await running(r);
+	r.snap("working");
+	r.snap("done");
+	r.c.keyDown("k0");
+	await wait(150);
+	r.c.keyUp("k0");
+	assert.equal(slotOf(r, "s1")?.slot, null, "done: off its key");
+	r.snap("working", "s2"); // s1 gone from the list, a new one takes the key
+	assert.equal(slotOf(r, "s2")?.slot, 0);
+	r.setStatus("stopped");
+	r.watchers[0].exit(137);
+	assert.equal(slotOf(r, "s2")?.state, "offline");
+	r.c.keyDown("k0");
+	await wait(150);
+	r.c.keyUp("k0");
+	assert.equal(slotOf(r, "s2")?.slot, null, "offline: off its key");
+	assert.equal(slotOf(r, "s2")?.dismissed, true, "kept off: offline doesn't prove it stopped");
+	assert.deepEqual(r.execs, [], "nothing run");
+	r.c.stop();
+});
+
+test("two session keys held past the hold time: they swap, and neither is taken off", async () => {
+	const r = setup("running", { holdMs: 300 });
+	r.c.keyAppeared("k1", 0, 1);
+	await running(r);
+	r.c.updateSettings({ longPressMs: 200 });
+	r.say({ t: "snap", agent: "claude", sessions: [session("s1", "working"), session("s2", "working")] });
+	r.c.keyDown("k0");
+	r.c.keyDown("k1");
+	await wait(400);
+	r.c.keyUp("k0");
+	r.c.keyUp("k1");
+	await flush();
+	assert.deepEqual([slotOf(r, "s1")?.slot, slotOf(r, "s2")?.slot], [1, 0], "swapped");
+	assert.deepEqual(r.execs, [], "nothing stopped");
+	assert.deepEqual(r.opened, [], "no window");
 	r.c.stop();
 });

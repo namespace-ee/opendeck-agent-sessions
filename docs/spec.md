@@ -21,7 +21,8 @@ the session's state and, when pressed, focuses its window or opens one attached 
 4. An inactive session frees its key after a configurable time X.
 5. Colour each key by state: working, blocked, done, failed, stopped; offline when its agent can't be followed.
 6. Short press: focus the session's Konsole window, or open one attached to it.
-7. Long press: replace that window with a fresh attach.
+7. Long press: replace that window with a fresh attach. Held 3 s: take the session off its key (stopping it if it
+   runs; never removing it).
 8. Push-based: changes arrive on long-lived execs, low CPU while idle.
 9. Never wake a stopped sandbox; hold one up only while a session needs it.
 10. Install nothing in a sandbox or on this computer, except the watcher's own scripts in a sandbox
@@ -131,8 +132,13 @@ Slots are sticky: the sort decides where a new session lands and never moves one
   never time out. Gone from the list (`claude rm`, Codex archive/delete) frees it at once. Essential: with
   `--all`, one sandbox listed 10 done sessions, each holding about 350 MB until `claude rm`.
 - **Swap:** holding two keys together for the long-press time swaps their sessions (or moves one onto an
-  empty key); the new places stick.
-- **Persistence:** the session-id → slot map, and keys freed by X, live in the plugin's global settings.
+  empty key); the new places stick. Held past 3 s, still a swap: no key's own hold acts.
+- **Taken off (held 3 s):** the session leaves its key (`dismissed`) and gets none while it is reported live, so
+  it can't come straight back before its stop shows. Offline proves nothing and keeps it off. Once reported not
+  live it is an ordinary released session: working or blocked again (attached through the overview key), it
+  competes for a key like any other.
+- **Persistence:** the session-id → slot map, and keys freed by X or taken off, live in the plugin's global
+  settings.
 
 ## Key press and windows
 
@@ -145,14 +151,20 @@ settings) until the UI's refresh finds the window closed.
   <attach>`: `claude attach <id>` or `codex resume <id> --remote unix://`. Offline keys too: `sbx exec` starts a
   stopped sandbox, `claude attach` reopens the session (verified), `codex` starts its daemon (research/codex.md L1).
   A press never alerts; a failed attach just closes its window.
-- **Long press** (600 ms): close that window and open a fresh attach.
+- **Long press** (600 ms, acts on release, as the hold may still follow): close that window and open a fresh attach.
+- **Held 3 s:** close the window and take the session off its key (see Slots). One that runs (working, blocked) is
+  stopped, never removed: a line agent's `stopSessionArgv(id)` through the host's `exec` (`claude stop <id>`: the
+  conversation is kept, `claude attach` resumes it), a stream agent's channel `stopSession(id)` (Codex:
+  `thread/turns/list` for the latest turn, `turn/interrupt` if it is in progress; the thread stays, idle). Done,
+  failed or stopped: only taken off. Offline: only taken off, as reaching it would wake its sandbox (requirement
+  9). Releasing after that opens nothing.
 - **Title** `<sandbox> • <name> • <state>` follows the session through the window's D-Bus name
   `org.kde.konsole-<pid>`; while blocked, its taskbar entry asks for attention without taking focus.
 - **Detach:** closing the window leaves the session running. Claude: Ctrl+Z ends the attach; `←` and
   `/exit` switch to agent view (a long press fixes it). Codex: Ctrl+C → *Run in background*; Ctrl+C then
   Enter cancels the turn.
 
-Settings panel: X (1–1440 min), long press (200–3000 ms).
+Settings panel: X (1–1440 min), long press (200–2500 ms: below the 3 s hold, or a long press could never happen).
 
 ## Overview keys
 
@@ -188,7 +200,7 @@ session you reactivate there (reply, open) is working again and takes a free ses
   reports Codex up). In the folder, if set, else home.
 - **Window:** one per target, in the same window map as the session windows (`windows`, key
   `overview:<host>/<env>/<agent>`), through the same focus-or-open path.
-- **Presses:** the session keys' gestures with one more stage. Short: focus the window, else open it. Long
+- **Presses:** the session keys' gestures. Short: focus the window, else open it. Long
   (held `longPressMs`; acts on release, as the hold may still follow): close it and open a fresh one. Held 3 s: the key says `stopping…`, closes the window, and stops the target: the
   host's `stop` (sbx: `sbx stop <sandbox>`, which ends everything in it), or where the host can't stop its
   environment (this computer) only the agent's harness (the host's `exec` of `stopArgv()`: `claude daemon stop --any`, as plain
@@ -235,5 +247,7 @@ Tested live with Claude Code 2.1.332, Codex CLI 0.172.0, sbx v0.50.0, Plasma/KWi
 - [ ] Overflow: with more live sessions than keys, show "+N waiting" on the last key (not drawn yet).
 - [ ] Two-key swap through real hardware.
 - [ ] Codex daemon self-update (`in_app_updates`) may interrupt running work.
+- [ ] Session key held 3 s against the real agents: `claude stop <id>` shows the session `stopped` (its help says so);
+  Codex `turn/interrupt` from a client that never subscribed to the thread (schema checked on 0.172, fake daemon only).
 
 Evidence: `FINDINGS.md`, `research/` (`host-side.md`, `codex.md`, `opendeck.md`) and `experiments/`.

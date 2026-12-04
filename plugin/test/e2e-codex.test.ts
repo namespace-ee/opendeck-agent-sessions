@@ -133,6 +133,15 @@ test("daemon killed: the next ping ends the channel, the key goes offline, the w
 	assert.equal(count("codex app-server daemon start"), 0, "the deck never started a daemon");
 });
 
+test("the Codex key held 3 s: its turn in progress is interrupted (the thread stays, done), its key empties", async () => {
+	od.keyDown("k01");
+	await od.waitFor(() => count(`codex rpc turn/interrupt ${THREAD} turn-${THREAD}`) === 1, 5000, "turn interrupted");
+	od.keyUp("k01");
+	await od.waitFor(() => od.label("k01") === "", 3000, "k01 empty");
+	assert.equal((JSON.parse(readFileSync(threadsFile, "utf8")) as Array<{ status: { type: string } }>)[0].status.type, "idle", "kept, idle");
+	assert.equal(od.label("k00"), "working", "Claude key untouched");
+});
+
 test("killing the plugin (SIGKILL) also ends the Codex proxy", async () => {
 	assert.ok(ourProxies() > 0, "proxy runs while the plugin runs");
 	od.kill9();
