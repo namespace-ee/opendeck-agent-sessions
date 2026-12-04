@@ -140,8 +140,9 @@ The plugin log says when: `no key visible: stopping everything`, `a key is visib
 - Hold 3 s: take the session off its key and close its window. A session that runs (working, blocked) is
   stopped first (`claude stop`, or for Codex its turn is interrupted), never removed: its conversation is kept,
   the overview key or `claude attach` / `codex resume` brings it back, and once it runs again it gets a key
-  like any new session. Until it is seen stopped it stays off the deck. An offline key is only taken off: its
-  sandbox is not woken.
+  like any new session. Until it is seen stopped it stays off the deck; if the stop fails, it is put back at
+  once. A done, failed, stopped or offline key is only taken off (an offline sandbox is not woken); it too comes
+  back once its session runs again.
 - Swap two keys: press two Agent session keys together (the second within the long-press time) and
   hold both for the long-press time. Their sessions swap places; onto an empty key, the session moves
   there. Released earlier, nothing happens. The new places stick like any other. Held past 3 s it is still a
@@ -197,7 +198,7 @@ Click any Agent session key (or an Agent overview key, below its own settings); 
 | Show sessions from: Docker sandboxes (sbx) | on | on/off |
 | Show sessions from: This computer | on | on/off |
 | Free key after (X), minutes | 30 | 1–1440 |
-| Long press after, ms | 600 | 200–2500 |
+| Long press after, ms | 600 | 200–2500 (an older saved value above 2500 becomes 2500) |
 
 Turning a source off frees its sessions' keys at once and stops following it (for sbx: no `sbx` call at
 all, so its sandboxes can sleep); windows already open stay. Turned back on, it is followed again at once.

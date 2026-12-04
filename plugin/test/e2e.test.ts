@@ -201,6 +201,7 @@ test("claude rm frees the key at once", async () => {
 });
 
 test("a session key held 3 s: claude stop (not rm), its key empties and stays empty while it is still listed live", async () => {
+	await od.waitFor(() => od.label("k02") === "working", 3000, "precondition: cccc3333 drawn on k02"); // keys are drawn one by one
 	const others = od.label("k02");
 	od.keyDown("k01");
 	await od.waitFor(() => logLines().includes("claude stop bbbb2222"), 5000, "claude stop");

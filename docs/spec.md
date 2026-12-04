@@ -133,10 +133,12 @@ Slots are sticky: the sort decides where a new session lands and never moves one
   `--all`, one sandbox listed 10 done sessions, each holding about 350 MB until `claude rm`.
 - **Swap:** holding two keys together for the long-press time swaps their sessions (or moves one onto an
   empty key); the new places stick. Held past 3 s, still a swap: no key's own hold acts.
-- **Taken off (held 3 s):** the session leaves its key (`dismissed`) and gets none while it is reported live, so
-  it can't come straight back before its stop shows. Offline proves nothing and keeps it off. Once reported not
-  live it is an ordinary released session: working or blocked again (attached through the overview key), it
-  competes for a key like any other.
+- **Taken off (held 3 s):** the session leaves its key; it always comes back once it runs again. One being stopped
+  (it was working or blocked) is marked `dismissed` and gets no key while it is still reported live, so it can't
+  come straight back before its stop shows (offline proves nothing and keeps the mark); once reported not live, the
+  mark goes. Its stop failing or doing nothing removes the mark at once: it is put back. Any other (done, failed,
+  stopped, offline) is simply released. Either way, a released session that is working or blocked again (attached
+  through the overview key, its sandbox started again) competes for a key like any other.
 - **Persistence:** the session-id → slot map, and keys freed by X or taken off, live in the plugin's global
   settings.
 
@@ -155,9 +157,10 @@ settings) until the UI's refresh finds the window closed.
 - **Held 3 s:** close the window and take the session off its key (see Slots). One that runs (working, blocked) is
   stopped, never removed: a line agent's `stopSessionArgv(id)` through the host's `exec` (`claude stop <id>`: the
   conversation is kept, `claude attach` resumes it), a stream agent's channel `stopSession(id)` (Codex:
-  `thread/turns/list` for the latest turn, `turn/interrupt` if it is in progress; the thread stays, idle). Done,
-  failed or stopped: only taken off. Offline: only taken off, as reaching it would wake its sandbox (requirement
-  9). Releasing after that opens nothing.
+  `thread/turns/list` for the latest turn, `turn/interrupt` if it is in progress; the thread stays, idle). A stop
+  that fails, can't reach the session or finds nothing running puts it back on a key. Done, failed or stopped: only
+  taken off. Offline: only taken off, as reaching it would wake its sandbox (requirement 9). Releasing after that
+  opens nothing.
 - **Title** `<sandbox> • <name> • <state>` follows the session through the window's D-Bus name
   `org.kde.konsole-<pid>`; while blocked, its taskbar entry asks for attention without taking focus.
 - **Detach:** closing the window leaves the session running. Claude: Ctrl+Z ends the attach; `←` and
@@ -165,6 +168,7 @@ settings) until the UI's refresh finds the window closed.
   Enter cancels the turn.
 
 Settings panel: X (1–1440 min), long press (200–2500 ms: below the 3 s hold, or a long press could never happen).
+Saved values outside a range (e.g. a long press of 3000 ms from an older version) are brought into it at load.
 
 ## Overview keys
 

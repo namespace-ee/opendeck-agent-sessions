@@ -46,11 +46,21 @@ export function swapSlots(slots: SlotMap, a: number, b: number): SlotMap {
 	return out;
 }
 
-/** Takes a session off its key (user gesture). It stays tracked, so it doesn't come back as new; see `dismissed`. */
+/** Takes a session off its key (user gesture). It stays tracked, so it doesn't come back as new. A live one (being
+ *  stopped) is kept off until reported not live (`dismissed`); any other is simply released: live again, it competes
+ *  for a key. */
 export function dismissSlot(slots: SlotMap, sid: string): SlotMap {
 	const e = slots[sid];
 	if (!e || e.slot === null) return slots;
-	return { ...slots, [sid]: { ...e, slot: null, dismissed: true } };
+	return { ...slots, [sid]: { ...e, slot: null, ...(isLive(e.state) && { dismissed: true as const }) } };
+}
+
+/** Undoes `dismissed` (its stop failed or did nothing): a live session competes for a free key again. */
+export function undismissSlot(slots: SlotMap, sid: string): SlotMap {
+	const e = slots[sid];
+	if (!e?.dismissed) return slots;
+	const { dismissed: _, ...rest } = e;
+	return { ...slots, [sid]: rest };
 }
 
 /** Keys ordered row by row, then by column. Index in the result = slot number. */

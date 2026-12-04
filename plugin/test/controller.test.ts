@@ -532,6 +532,12 @@ test("validateSettings: host toggles are booleans for known hosts; unknown ids d
 	assert.deepEqual(validateSettings({ timeoutMinutes: 5 }, ["sbx"]), { ok: { timeoutMinutes: 5 }, rejected: [] });
 });
 
+test("validateSettings: out of range is rejected; saved settings (clamp) are brought into range instead", () => {
+	assert.deepEqual(validateSettings({ longPressMs: 3000 }, []), { ok: {}, rejected: ["longPressMs must be 200–2500"] });
+	assert.deepEqual(validateSettings({ longPressMs: 3000, timeoutMinutes: 0 }, [], [], true).ok, { longPressMs: 2500, timeoutMinutes: 1 });
+	assert.deepEqual(validateSettings({ longPressMs: "x" }, [], [], true).ok, {}, "not a number: still rejected");
+});
+
 test("validateSettings: terminal is automatic (\"\") or one the UI offers", () => {
 	assert.deepEqual(validateSettings({ terminal: "iterm" }, [], ["ghostty", "iterm"]), { ok: { terminal: "iterm" }, rejected: [] });
 	assert.deepEqual(validateSettings({ terminal: "" }, []), { ok: { terminal: "" }, rejected: [] });
@@ -1008,12 +1014,37 @@ test("session key held on a session that doesn't run (done, offline): only off i
 	r.setStatus("stopped");
 	r.watchers[0].exit(137);
 	assert.equal(slotOf(r, "s2")?.state, "offline");
+	const spawned = r.started.length;
 	r.c.keyDown("k0");
 	await wait(150);
 	r.c.keyUp("k0");
+	await flush();
 	assert.equal(slotOf(r, "s2")?.slot, null, "offline: off its key");
-	assert.equal(slotOf(r, "s2")?.dismissed, true, "kept off: offline doesn't prove it stopped");
 	assert.deepEqual(r.execs, [], "nothing run");
+	assert.equal(r.started.length, spawned, "nothing spawned: the sandbox isn't woken");
+	assert.deepEqual(r.opened, [], "no window (its wrapper would start the sandbox)");
+	r.setStatus("running"); // brought back (the overview key wakes it) and running
+	r.advance(6000); // past the watcher's restart backoff
+	await r.c.tick();
+	assert.equal(r.watchers.length, 2, "watched again");
+	r.agents({ claude: "up" });
+	r.snap("working", "s2");
+	assert.equal(slotOf(r, "s2")?.slot, 0, "running again: back on a key");
+	r.c.stop();
+});
+
+test("session key held: a stop that fails puts the session back on a key", async () => {
+	const r = setup("running", { holdMs: 100 });
+	await running(r);
+	r.snap("blocked");
+	r.c.keyDown("k0");
+	await wait(150);
+	r.c.keyUp("k0");
+	assert.equal(slotOf(r, "s1")?.slot, null);
+	r.execs[0].done(1); // claude stop failed
+	await flush();
+	assert.equal(slotOf(r, "s1")?.slot, 0, "put back");
+	assert.equal(slotOf(r, "s1")?.dismissed, undefined);
 	r.c.stop();
 });
 

@@ -3,7 +3,7 @@
 // watcher (watcher/env.sh with every agent's fragment), plus a channel per stream agent while it is up.
 // While a session key is visible, hosts are followed and every running environment watched. Otherwise only what a
 // visible overview key points at is (its host, its environment, its agent); with neither, nothing runs.
-import { assign, dismissSlot, orderSlots, swapSlots, type SlotEntry, type SlotMap } from "./core/slots.ts";
+import { assign, dismissSlot, orderSlots, swapSlots, undismissSlot, type SlotEntry, type SlotMap } from "./core/slots.ts";
 import { isLive, originKey, type AgentSession, type KeyPos, type Session } from "./core/types.ts";
 import { isComplete, readOverview, targetKey, validateOverview, type OverviewSettings } from "./core/overview.ts";
 import { renderKey, renderOverview, type KeyView, type OverviewView } from "./render.ts";
@@ -34,9 +34,10 @@ export const SETTING_LIMITS: Record<NumericSetting, [number, number]> = {
 	longPressMs: [200, 2500], // below the 3 s hold, or a long press could never happen
 };
 
-/** Keeps known numeric keys with an integer value inside its range, booleans for known host ids (others are
- *  dropped) and a terminal the UI offers ("" = automatic); returns the clean part and what was rejected. */
-export function validateSettings(input: unknown, hostIds: readonly string[], terminalIds: readonly string[] = []): { ok: Partial<Settings>; rejected: string[] } {
+/** Keeps known numeric keys with an integer value inside its range (`clamp`: an integer outside it is brought into it,
+ *  as for saved settings whose range has since narrowed), booleans for known host ids (others are dropped) and a
+ *  terminal the UI offers ("" = automatic); returns the clean part and what was rejected. */
+export function validateSettings(input: unknown, hostIds: readonly string[], terminalIds: readonly string[] = [], clamp = false): { ok: Partial<Settings>; rejected: string[] } {
 	const ok: Partial<Settings> = {};
 	const rejected: string[] = [];
 	if (!input || typeof input !== "object") return { ok, rejected };
@@ -62,7 +63,7 @@ export function validateSettings(input: unknown, hostIds: readonly string[], ter
 		}
 		const lim = SETTING_LIMITS[k as NumericSetting];
 		if (!lim) continue;
-		if (typeof v === "number" && Number.isInteger(v) && v >= lim[0] && v <= lim[1]) ok[k as NumericSetting] = v;
+		if (typeof v === "number" && Number.isInteger(v) && (clamp || (v >= lim[0] && v <= lim[1]))) ok[k as NumericSetting] = Math.min(lim[1], Math.max(lim[0], v));
 		else rejected.push(`${k} must be ${lim[0]}–${lim[1]}`);
 	}
 	return { ok, rejected };
@@ -164,7 +165,6 @@ type Gesture = "tap" | "long" | "hold";
 /** What differs between kinds of key when pressed. Every key: `tap` released before longPressMs, `long` released after
  *  it (on release: until then it may still become a hold), `hold` once held `holdMs` (the release then does nothing). */
 interface KeyKind {
-	holdMs: number;
 	/** Two keys of this kind held together swap what they show. */
 	chord: boolean;
 	press(context: string, g: Gesture): Promise<void>;
@@ -185,6 +185,8 @@ interface Press {
 export class Controller {
 	private keys = new Map<string, Key>();
 	private readonly kinds: Record<KeyKindId, KeyKind>;
+	/** Every key's hold time. */
+	private readonly holdMs: number;
 	/** Overview targets being stopped (their keys say so). */
 	private stopping = new Set<string>();
 	/** Overview keys whose settings panel is open: hosts are followed so it can list their environments. */
@@ -219,19 +221,19 @@ export class Controller {
 		this.hostById = new Map(d.hosts.map((h) => [h.id, h]));
 		this.agentById = new Map(d.agents.map((a) => [a.id, a]));
 		this.watcherRefreshMs = Math.max(1, Math.round((d.watcherRefreshMs ?? 180_000) / 1000)) * 1000;
-		const holdMs = d.holdMs ?? 3000;
+		this.holdMs = d.holdMs ?? 3000;
 		this.kinds = {
 			// Tap: its window. Long: a fresh window. Hold: take the session off the key (stopping it if it runs).
-			session: { chord: true, holdMs, press: (c, g) => (g === "hold" ? this.dismissSession(c) : this.sessionPress(c, g === "long")) },
+			session: { chord: true, press: (c, g) => (g === "hold" ? this.dismissSession(c) : this.sessionPress(c, g === "long")) },
 			// The same for its target: the overview's window, a fresh one, and a hold stops the target.
-			overview: { chord: false, holdMs, press: (c, g) => (g === "hold" ? this.stopTarget(c) : this.openOverview(c, g === "long")) },
+			overview: { chord: false, press: (c, g) => (g === "hold" ? this.stopTarget(c) : this.openOverview(c, g === "long")) },
 		};
 	}
 
 	/** Called once global settings arrive (or with {} if there are none). */
 	load(p: Persisted): void {
 		this.windows = p.windows ?? {};
-		this.settings = this.merge(DEFAULT_SETTINGS, validateSettings(p.settings, this.hostIds(), this.terminalIds()).ok);
+		this.settings = this.merge(DEFAULT_SETTINGS, validateSettings(p.settings, this.hostIds(), this.terminalIds(), true).ok);
 		this.slots = this.withoutDisabledHosts(p.slots ?? {}); // a disabled host's keys must never show, nor attach
 		this.ready = true;
 		this.d.log(
@@ -538,7 +540,7 @@ export class Controller {
 			if (this.pressedAt.get(context) !== entry || entry.chord) return;
 			entry.held = true;
 			void kind.press(context, "hold");
-		}, kind.holdMs);
+		}, this.holdMs);
 	}
 
 	keyUp(context: string): void {
@@ -586,34 +588,40 @@ export class Controller {
 	}
 
 	/** Session key held: takes its session off the key and closes its window. One that runs (working, blocked) is
-	 *  stopped, never removed: it can be attached again (overview key). One offline is only taken off: reaching it
-	 *  would wake its sandbox. */
+	 *  stopped, never removed: it can be attached again (overview key); if the stop fails, it is put back. One that
+	 *  doesn't run (done, failed, stopped, offline) is only taken off: offline, reaching it would wake its sandbox. */
 	private async dismissSession(context: string): Promise<void> {
 		const hit = this.sessionAt(context);
-		if (!hit || this.opening.has(hit[0])) return;
+		if (!hit) return;
 		const [sid, e] = hit;
+		const where = `${originKey(e)}: ${e.name}`;
+		if (this.opening.has(sid)) return this.d.log(`${where}: its window is opening, not taken off`);
 		this.slots = dismissSlot(this.slots, sid);
 		this.closeWindow(sid);
-		this.d.log(`${originKey(e)}: ${e.name} taken off its key`);
+		this.d.log(`${where}: taken off its key`);
 		this.save();
 		this.update();
-		if (isLive(e.state)) await this.stopSession(e);
+		if (!isLive(e.state)) return;
+		try {
+			await this.stopSession(e);
+			this.d.log(`${where}: stopped`);
+		} catch (err) {
+			this.d.log(`${where}: stop failed, put back: ${err instanceof Error ? err.message : String(err)}`);
+			this.slots = undismissSlot(this.slots, sid);
+			this.save();
+			this.update();
+		}
 	}
 
-	/** Stops one session through its agent: a line agent's command in its environment, a stream agent's channel. */
+	/** Stops one session through its agent: a line agent's command in its environment, a stream agent's channel.
+	 *  Rejects if it can't be reached or the agent didn't stop it. */
 	private async stopSession(e: SlotEntry): Promise<void> {
 		const env = this.envs.get(`${e.host}/${e.env}`);
 		const r = env?.agents.find((a) => a.agent.id === e.agent);
-		const where = `${originKey(e)}: ${e.name}`;
-		if (!env || !r?.online) return this.d.log(`${where}: not reachable, not stopped`);
-		try {
-			if (r.agent.kind === "line") await env.host.exec(env.info.name, r.agent.stopSessionArgv(e.id));
-			else if (r.channel) await r.channel.stopSession(e.id);
-			else return this.d.log(`${where}: no channel, not stopped`);
-			this.d.log(`${where}: stopped`);
-		} catch (err) {
-			this.d.log(`${where}: stop failed: ${err instanceof Error ? err.message : String(err)}`);
-		}
+		if (!env || !r?.online) throw new Error("not reachable");
+		if (r.agent.kind === "line") return env.host.exec(env.info.name, r.agent.stopSessionArgv(e.id));
+		if (!r.channel) throw new Error("no channel");
+		return r.channel.stopSession(e.id);
 	}
 
 	/** A key's window, by its key in `windows`: focus it if it is open, else (or `fresh`: after closing it) open one. */

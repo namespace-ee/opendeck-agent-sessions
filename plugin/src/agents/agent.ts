@@ -23,7 +23,8 @@ export interface ChannelOptions {
 
 export interface Channel {
 	stop(): void;
-	/** Stops one session's running work; the session itself is kept. Rejects if the agent refused or the channel ended. */
+	/** Stops one session's running work; the session itself is kept. Rejects if nothing was stopped (refused, nothing
+	 *  running, channel ended). */
 	stopSession(id: string): Promise<void>;
 }
 

@@ -88,12 +88,13 @@ class CodexChannel implements Channel {
 		this.p.stop(); // the proxy reads EOF and exits
 	}
 
-	/** Interrupts the thread's turn in progress, if any (the latest turn: the list is newest first by default). */
+	/** Interrupts the thread's turn in progress (the latest turn: the list is newest first by default). None: rejects,
+	 *  as nothing was stopped. */
 	async stopSession(id: string): Promise<void> {
 		if (this.ended) throw new Error("channel ended");
 		const turns = await this.rpc.request<{ data?: Array<{ id: string; status?: string }> }>("thread/turns/list", { threadId: id, limit: 1, itemsView: "notLoaded" });
 		const turn = turns?.data?.[0];
-		if (turn?.status !== "inProgress") return;
+		if (turn?.status !== "inProgress") throw new Error("no turn in progress");
 		await this.rpc.request("turn/interrupt", { threadId: id, turnId: turn.id });
 	}
 

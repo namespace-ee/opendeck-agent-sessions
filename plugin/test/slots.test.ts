@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assign, dismissSlot, orderSlots, swapSlots, type SlotMap } from "../src/core/slots.ts";
+import { assign, dismissSlot, orderSlots, swapSlots, undismissSlot, type SlotMap } from "../src/core/slots.ts";
 import { originKey, type Session, type SessionState } from "../src/core/types.ts";
 
 const MIN = 60_000;
@@ -38,6 +38,14 @@ test("dismissSlot: off its key and kept off while live, also while offline; repo
 	const stopped = run(off, [{ ...a1, state: "stopped" }, a2], 3).slots;
 	assert.equal(stopped[a1.sessionId].dismissed, undefined, "reported stopped: the dismissal took");
 	assert.equal(slotOf(run(stopped, [a1, a2], 4).slots, a1), 1, "live again (resumed): back on a free key");
+});
+
+test("dismissSlot on a session that doesn't run: simply released (no flag); undismissSlot puts a live one back in the running", () => {
+	const d1 = s("d", 1, "done"), a1 = s("a", 1);
+	const done = run(run({}, [{ ...d1, state: "working" }]).slots, [d1], 1).slots;
+	assert.deepEqual(dismissSlot(done, d1.sessionId)[d1.sessionId], { ...done[d1.sessionId], slot: null });
+	const off = dismissSlot(run({}, [a1]).slots, a1.sessionId);
+	assert.equal(slotOf(run(undismissSlot(off, a1.sessionId), [a1], 1).slots, a1), 0, "its stop failed: back on a key");
 });
 
 test("orderSlots reads row by row", () => {
