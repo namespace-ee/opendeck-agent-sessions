@@ -536,6 +536,10 @@ test("validateSettings: out of range is rejected; saved settings (clamp) are bro
 	assert.deepEqual(validateSettings({ longPressMs: 3000 }, []), { ok: {}, rejected: ["longPressMs must be 200–2500"] });
 	assert.deepEqual(validateSettings({ longPressMs: 3000, timeoutMinutes: 0 }, [], [], true).ok, { longPressMs: 2500, timeoutMinutes: 1 });
 	assert.deepEqual(validateSettings({ longPressMs: "x" }, [], [], true).ok, {}, "not a number: still rejected");
+	const r = setup();
+	r.c.load({ settings: { longPressMs: 3000 } }); // saved by an older version
+	assert.equal(r.c.updateSettings({}).settings.longPressMs, 2500, "clamped at load, not reset to the default");
+	r.c.stop();
 });
 
 test("validateSettings: terminal is automatic (\"\") or one the UI offers", () => {

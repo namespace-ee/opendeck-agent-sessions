@@ -11,7 +11,8 @@ export interface SlotEntry extends Origin {
 	state: KeyState;
 	/** Epoch ms when it last entered a non-live state; null while working/blocked. */
 	inactiveSince: number | null;
-	/** Taken off its key by the user: gets none while live, until it has been reported not live (its stop took). */
+	/** Taken off its key by the user while live (being stopped): gets none while still reported live; dropped once it
+	 *  is reported not live (its stop took) or its origin goes offline. */
 	dismissed?: true;
 }
 
@@ -88,8 +89,9 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 		const inactiveSince = isLive(state) ? null : isLive(e.state) || e.inactiveSince === null ? now : e.inactiveSince;
 		let slot = e.slot !== null && e.slot < slotCount ? e.slot : null;
 		if (slot !== null && inactiveSince !== null && now - inactiveSince >= timeoutMs) slot = null; // timed out
-		// Reported not live: a dismissal has taken; offline proves nothing (the session may still run).
-		const dismissed = e.dismissed && !(s && !isLive(state)) ? { dismissed: true as const } : {};
+		// A dismissal holds only while its session is still reported live: reported not live, its stop took; offline,
+		// it is no longer followed, so whatever it reports next (e.g. running again) counts as new news.
+		const dismissed = e.dismissed && s && isLive(state) ? { dismissed: true as const } : {};
 		if (slot === null && s && isLive(state) && !dismissed.dismissed) {
 			candidates.push(s); // released earlier, live again: competes for a free key below
 			continue;
@@ -97,7 +99,8 @@ export function assign({ prev, sessions, online, slotCount, now, timeoutMs }: As
 		if (slot === null && !s) {
 			// Released, and its origin is offline (e.g. right after a plugin start, before anything
 			// reported). Keep the entry unchanged, or the session would come back as "new" with a fresh X.
-			slots[sid] = { ...e, slot: null, state, inactiveSince };
+			const { dismissed: _, ...kept } = e;
+			slots[sid] = { ...kept, slot: null, state, inactiveSince };
 			continue;
 		}
 		slots[sid] = { slot, ...origin(e), id: s?.id ?? e.id, name: s?.name ?? e.name, state, inactiveSince, ...dismissed };

@@ -26,18 +26,20 @@ test("swapSlots exchanges two keys' sessions; an empty key takes the other's ses
 	assert.deepEqual([slotOf(r2.slots, a1), slotOf(r2.slots, a2)], [1, 3], "assign keeps the swapped places");
 });
 
-test("dismissSlot: off its key and kept off while live, also while offline; reported not live, live again later competes as usual", () => {
+test("dismissSlot: off its key and kept off while still reported live; reported not live, or its origin offline, it comes back once it runs", () => {
 	const a1 = s("a", 1), a2 = s("a", 2);
 	const d = dismissSlot(run({}, [a1]).slots, a1.sessionId);
 	assert.deepEqual([slotOf(d, a1), d[a1.sessionId].dismissed], [null, true]);
 	assert.equal(dismissSlot(d, a1.sessionId), d, "already off its key: unchanged");
 	const r1 = run(d, [a1, a2], 1);
 	assert.deepEqual([slotOf(r1.slots, a1), slotOf(r1.slots, a2)], [null, 0], "still live: no key; its old key goes to another");
-	const off = run(r1.slots, [a2], 2, 4, new Set()).slots; // its origin went offline
-	assert.equal(off[a1.sessionId].dismissed, true, "offline proves nothing");
-	const stopped = run(off, [{ ...a1, state: "stopped" }, a2], 3).slots;
+	const stopped = run(r1.slots, [{ ...a1, state: "stopped" }, a2], 2).slots;
 	assert.equal(stopped[a1.sessionId].dismissed, undefined, "reported stopped: the dismissal took");
-	assert.equal(slotOf(run(stopped, [a1, a2], 4).slots, a1), 1, "live again (resumed): back on a free key");
+	assert.equal(slotOf(run(stopped, [a1, a2], 3).slots, a1), 1, "live again (resumed): back on a free key");
+
+	const off = run(r1.slots, [], 2, 4, new Set()).slots; // its origin went offline before any stop was reported
+	assert.equal(off[a1.sessionId].dismissed, undefined, "no longer followed: the mark goes");
+	assert.equal(slotOf(run(off, [a1, a2], 3).slots, a1), 1, "reported running when back: on a key again");
 });
 
 test("dismissSlot on a session that doesn't run: simply released (no flag); undismissSlot puts a live one back in the running", () => {

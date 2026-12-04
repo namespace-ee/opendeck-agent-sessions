@@ -74,7 +74,8 @@ function answer(m) {
 		}
 		case "thread/turns/list": {
 			const t = threads.find((x) => x.id === m.params?.threadId);
-			const data = t ? [{ id: `turn-${t.id}`, items: [], status: t.status?.type === "active" ? "inProgress" : "completed" }] : [];
+			const running = t?.status?.type === "active" && !t.fakeNoTurn; // fakeNoTurn: active, yet no turn listed in progress
+			const data = t ? [{ id: `turn-${t.id}`, items: [], status: running ? "inProgress" : "completed" }] : [];
 			return send({ id: m.id, result: { data, nextCursor: null } });
 		}
 		case "turn/interrupt": {

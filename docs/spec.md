@@ -135,8 +135,8 @@ Slots are sticky: the sort decides where a new session lands and never moves one
   empty key); the new places stick. Held past 3 s, still a swap: no key's own hold acts.
 - **Taken off (held 3 s):** the session leaves its key; it always comes back once it runs again. One being stopped
   (it was working or blocked) is marked `dismissed` and gets no key while it is still reported live, so it can't
-  come straight back before its stop shows (offline proves nothing and keeps the mark); once reported not live, the
-  mark goes. Its stop failing or doing nothing removes the mark at once: it is put back. Any other (done, failed,
+  come straight back before its stop shows; the mark goes once it is reported not live, or once its origin goes
+  offline (no longer followed: whatever it reports when back, e.g. running again, counts). Its stop failing or doing nothing removes the mark at once: it is put back. Any other (done, failed,
   stopped, offline) is simply released. Either way, a released session that is working or blocked again (attached
   through the overview key, its sandbox started again) competes for a key like any other.
 - **Persistence:** the session-id → slot map, and keys freed by X or taken off, live in the plugin's global
