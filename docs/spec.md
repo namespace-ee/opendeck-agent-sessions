@@ -213,7 +213,8 @@ session you reactivate there (reply, open) is working again and takes a free ses
   `daemon stop` refuses an on-demand supervisor; `codex app-server daemon stop`). Releasing after that opens
   nothing; nothing restarts until a press. Overview keys take no part in two-key swaps.
 - **Bubble:** the number of sessions the agent knows there (the same snapshot the session keys use), only
-  while it is online.
+  while it is online. In a fixed place, top right over the icon, like an app badge: it may cover a corner of
+  the icon, and the icon never moves or shrinks to make room for it.
 
 Measured with the real agents (Claude Code 2.1.334, Codex CLI 0.172.0): `claude agents` lists the same
 sessions as `claude agents --json --all` (background), and asks to trust its working directory unless
