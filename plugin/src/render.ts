@@ -98,22 +98,24 @@ const HEALTH: Record<AgentHealth, { bg: string; text: string; icon: string; live
 	problem: { bg: STYLE.blocked.bg, text: STYLE.blocked.fg, icon: STYLE.blocked.fg, live: true },
 };
 
-/** Icon box: centred between the top row (text ends ≈ y 32) and the bottom row (text starts ≈ y 121). */
-const ICON = { x: 40, y: 44, size: 64 };
+/** Icon box: centred between the top row (text ends ≈ y 32) and the bottom row (text starts ≈ y 121), 3:2. Not square:
+ *  an icon keeps its aspect ratio, so a square one is 64 × 64 and a wide logo gets up to 96 of width instead of being
+ *  shrunk to fit 64. */
+const ICON = { x: 24, y: 44, width: 96, height: 64 };
 
-/** An SVG document (see core/svg.ts) placed in a box as a nested <svg>, at its own aspect ratio; undefined if it isn't
- *  one. */
-export function placeSvg(doc: string, x: number, y: number, size: number): string | undefined {
+/** An SVG document (see core/svg.ts) placed in a box as a nested <svg>, at its own aspect ratio, centred; undefined if
+ *  it isn't one. */
+export function placeSvg(doc: string, x: number, y: number, width: number, height = width): string | undefined {
 	const svg = readSvg(doc);
 	if (!svg) return undefined;
 	const paint = svg.paint.map(([k, v]) => ` ${k}="${esc(v)}"`).join("");
-	return `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="${esc(svg.viewBox)}" preserveAspectRatio="xMidYMid meet"${paint}>${svg.body}</svg>`;
+	return `<svg x="${x}" y="${y}" width="${width}" height="${height}" viewBox="${esc(svg.viewBox)}" preserveAspectRatio="xMidYMid meet"${paint}>${svg.body}</svg>`;
 }
 
 export function renderOverview(v: OverviewView): string {
 	const h = HEALTH[v.health ?? "offline"];
 	const parts = [background(h.bg)];
-	const icon = v.icon ? placeSvg(v.icon, ICON.x, ICON.y, ICON.size) : undefined;
+	const icon = v.icon ? placeSvg(v.icon, ICON.x, ICON.y, ICON.width, ICON.height) : undefined;
 	if (v.label === undefined) {
 		// In the session name's font, in offline's grey.
 		parts.push(middleLine("set up", 70, STYLE.offline.fg), middleLine("in settings", 94, STYLE.offline.fg));
