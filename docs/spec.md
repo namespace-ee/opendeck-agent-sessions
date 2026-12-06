@@ -186,8 +186,9 @@ session you reactivate there (reply, open) is working again and takes a free ses
   set up: not logged in). A one-colour icon (`currentColor`) is tinted; a coloured custom one keeps its
   colours while live, and is drawn grey (and dim on black) otherwise. The icon is drawn at its own aspect
   ratio in a 96 × 64 box (of the 144 px key) centred on the key, so a wide logo isn't shrunk to a square.
-  The top and bottom rows sit symmetrically, as far from the key's top edge as from its bottom edge (in
-  OpenDeck's font, Liberation Sans). The renderer nests the SVG with its
+  The top and bottom rows sit symmetrically, as far from the key's top edge as from its bottom edge
+  (measured in Liberation Sans, OpenDeck's default; the system's sans-serif may differ slightly). The
+  renderer nests the SVG with its
   `viewBox` and root paint attributes. `core/svg.ts` reads it for both the validation and the renderer, and
   drops scripts, handlers, external links and url()s: a best-effort filter, not a sanitiser, safe enough
   because a key image is shown as an image.

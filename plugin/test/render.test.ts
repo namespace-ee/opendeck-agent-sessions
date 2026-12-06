@@ -44,11 +44,11 @@ test("a coloured custom icon keeps its colours while live; otherwise greyed, and
 	assert.doesNotMatch(svg(renderOverview({ ...v, icon: claude, health: "offline" })), /ov-grey/, "a one-colour icon is just tinted");
 });
 
-test("icon box: between the rows, 64 high and 96 wide; the icon keeps its aspect ratio inside it", () => {
+test("icon box: 96 × 64, centred on the key, for wide and square icons alike", () => {
 	const wide = '<svg viewBox="0 0 167 97.5"><path fill="#4881F2" d="M0 0h167v97.5z"/></svg>';
 	const out = svg(renderOverview({ label: "local", agent: "Claude Code", icon: wide, health: "online" }));
 	assert.match(out, /<svg x="24" y="40" width="96" height="64" viewBox="0 0 167 97.5" preserveAspectRatio="xMidYMid meet">/);
-	assert.match(svg(renderOverview({ label: "local", agent: "Codex", icon: codex })), /width="96" height="64" viewBox="0 0 24 24"/, "a square icon: the same box, drawn 64 × 64 in its middle");
+	assert.match(svg(renderOverview({ label: "local", agent: "Codex", icon: codex })), /<svg x="24" y="40" width="96" height="64" viewBox="0 0 24 24"/, "a square icon gets the same box");
 });
 
 test("no icon available: rows still drawn", () => {
@@ -67,26 +67,26 @@ test("bubble: the number; over 99 shows 99+", () => {
 });
 
 test("placeSvg: nested with its viewBox; scripts, handlers and external links dropped", () => {
-	const out = placeSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><script>x()</script><title>t</title><path onclick="x()" d="M0 0"/><image href="http://evil/x.png"/><use href="#a"/></svg>', 40, 44, 64)!;
-	assert.match(out, /^<svg x="40" y="44" width="64" height="64" viewBox="0 0 48 48"/);
+	const out = placeSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><script>x()</script><title>t</title><path onclick="x()" d="M0 0"/><image href="http://evil/x.png"/><use href="#a"/></svg>', 24, 40, 96, 64)!;
+	assert.match(out, /^<svg x="24" y="40" width="96" height="64" viewBox="0 0 48 48"/);
 	assert.doesNotMatch(out, /script|onclick|evil|<title/);
 	assert.match(out, /href="#a"/, "internal references kept");
-	assert.match(placeSvg('<svg width="10" height="20"><path/></svg>', 0, 0, 10)!, /viewBox="0 0 10 20"/);
-	assert.equal(placeSvg("not svg", 0, 0, 10), undefined);
+	assert.match(placeSvg('<svg width="10" height="20"><path/></svg>', 0, 0, 10, 10)!, /viewBox="0 0 10 20"/);
+	assert.equal(placeSvg("not svg", 0, 0, 10, 10), undefined);
 });
 
 test("placeSvg: the root's paint attributes stay (stroke icons); external url()s and look-alike names don't", () => {
-	const out = placeSvg('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap=\'round\' data-fill="x" opacity="url(http://evil/x)"><path d="M0 0"/></svg>', 0, 0, 10)!;
+	const out = placeSvg('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap=\'round\' data-fill="x" opacity="url(http://evil/x)"><path d="M0 0"/></svg>', 0, 0, 10, 10)!;
 	assert.match(out, /preserveAspectRatio="xMidYMid meet" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">/);
 	assert.doesNotMatch(out, /evil|fill="x"/);
-	assert.match(placeSvg('<svg stroke-width="2" width="10" height="20"><path/></svg>', 0, 0, 10)!, /viewBox="0 0 10 20"/, "stroke-width isn't the width");
-	assert.match(placeSvg('<svg viewBox="0 0 9 9" fill="url(#g)"><path/></svg>', 0, 0, 10)!, /fill="url\(#g\)"/, "an internal reference stays");
+	assert.match(placeSvg('<svg stroke-width="2" width="10" height="20"><path/></svg>', 0, 0, 10, 10)!, /viewBox="0 0 10 20"/, "stroke-width isn't the width");
+	assert.match(placeSvg('<svg viewBox="0 0 9 9" fill="url(#g)"><path/></svg>', 0, 0, 10, 10)!, /fill="url\(#g\)"/, "an internal reference stays");
 });
 
 test("placeSvg: also drops self-closing and unclosed scripts, href animations, @import and external url()s", () => {
 	const out = placeSvg(
 		'<svg viewBox="0 0 9 9"><style>@import url(http://evil/a.css); .a{fill:url(http://evil/p)} .b{fill:url(#g)}</style><script src="http://evil/s.js"/><animate attributeName="href" values="http://evil"/><set attributeName="xlink:href" to="x"/><path class="a" style="fill:url(https://evil/q)" d="M0 0"/><script>x()</svg>',
-		0, 0, 9,
+		0, 0, 9, 9,
 	)!;
 	assert.doesNotMatch(out, /evil|<script|<animate|<set|@import/);
 	assert.match(out, /url\(#g\)/, "internal references kept");

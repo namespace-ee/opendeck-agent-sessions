@@ -49,8 +49,7 @@ export function wrap(text: string, width: number, lines: number): string[] {
 // larger than it reads. `fill`: a colour of its own, else the key's text colour.
 const fillAttr = (fill?: string) => (fill ? ` fill="${fill}"` : "");
 const background = (fill: string, rounded = true) => `<rect width="144" height="144"${rounded ? ` rx="16"` : ""} fill="${fill}"/>`;
-// The two rows sit symmetrically: in OpenDeck's font (Liberation Sans, measured with resvg) the top row's tall letters
-// start 13.25 below the top edge and the bottom row's baseline is 13.25 above the bottom edge.
+// The two rows sit symmetrically: their ink is as far from the top edge as from the bottom (in Liberation Sans).
 /** Top row: where (the environment's label). */
 const topRow = (text: string, fill?: string) => `<text x="72" y="27" font-size="19" font-weight="600" opacity="0.85"${fillAttr(fill)}>${esc(wrap(text, 12, 1)[0] ?? "")}</text>`;
 /** A line of the middle (a session's name), at `y`. */
@@ -68,7 +67,7 @@ export function renderKey(v: KeyView): string {
 	const parts: string[] = [background(st.bg, v.state !== "empty")];
 	if (v.state !== "empty") {
 		parts.push(topRow(v.label ?? ""));
-		// Three lines fill the space between the rows evenly (≈ 11 above, ≈ 11 below with descenders).
+		// Three lines sit evenly between the rows.
 		wrap(v.name ?? "", 11, 3).forEach((line, i) => parts.push(middleLine(line, 54 + i * 24)));
 		parts.push(bottomRow(st.label));
 	}
@@ -101,14 +100,12 @@ const HEALTH: Record<AgentHealth, { bg: string; text: string; icon: string; live
 	problem: { bg: STYLE.blocked.bg, text: STYLE.blocked.fg, icon: STYLE.blocked.fg, live: true },
 };
 
-/** Icon box: centred on the key's centre (72, 72), 96 × 64, between the rows (the top row's baseline ≈ y 27, the bottom
- *  row's tall letters from ≈ y 117). Not square: an icon keeps its aspect ratio, so a square one is 64 × 64 and a wide
- *  logo gets up to 96 of width instead of being shrunk to fit 64. */
+/** Icon box: 96 × 64, centred on the key; an icon keeps its aspect ratio inside it. */
 const ICON = { x: 24, y: 40, width: 96, height: 64 };
 
-/** An SVG document (see core/svg.ts) placed in a box as a nested <svg>, at its own aspect ratio, centred; undefined if
- *  it isn't one. */
-export function placeSvg(doc: string, x: number, y: number, width: number, height = width): string | undefined {
+/** An SVG document (see core/svg.ts) placed in a box as a nested <svg>, at its own aspect ratio; undefined if it isn't
+ *  one. */
+export function placeSvg(doc: string, x: number, y: number, width: number, height: number): string | undefined {
 	const svg = readSvg(doc);
 	if (!svg) return undefined;
 	const paint = svg.paint.map(([k, v]) => ` ${k}="${esc(v)}"`).join("");
