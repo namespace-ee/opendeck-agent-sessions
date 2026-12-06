@@ -184,7 +184,11 @@ session you reactivate there (reply, open) is working again and takes a free ses
   bottom. It shows the agent's health, never its sessions' states: black unless something is wrong. Icon
   grey = offline, blue = online; red background = crashed; yellow = problem (it answers but can't work as
   set up: not logged in). A one-colour icon (`currentColor`) is tinted; a coloured custom one keeps its
-  colours while live, and is drawn grey (and dim on black) otherwise. The renderer nests the SVG with its
+  colours while live, and is drawn grey (and dim on black) otherwise. The icon is drawn at its own aspect
+  ratio in a 96 × 64 box (of the 144 px key) centred on the key, so a wide logo isn't shrunk to a square.
+  The top and bottom rows sit symmetrically, as far from the key's top edge as from its bottom edge
+  (measured in Liberation Sans, OpenDeck's default; the system's sans-serif may differ slightly). The
+  renderer nests the SVG with its
   `viewBox` and root paint attributes. `core/svg.ts` reads it for both the validation and the renderer, and
   drops scripts, handlers, external links and url()s: a best-effort filter, not a sanitiser, safe enough
   because a key image is shown as an image.
@@ -211,7 +215,8 @@ session you reactivate there (reply, open) is working again and takes a free ses
   `daemon stop` refuses an on-demand supervisor; `codex app-server daemon stop`). Releasing after that opens
   nothing; nothing restarts until a press. Overview keys take no part in two-key swaps.
 - **Bubble:** the number of sessions the agent knows there (the same snapshot the session keys use), only
-  while it is online.
+  while it is online. In a fixed place, top right over the icon, like an app badge: it may cover a corner of
+  the icon, and the icon never moves or shrinks to make room for it.
 
 Measured with the real agents (Claude Code 2.1.334, Codex CLI 0.172.0): `claude agents` lists the same
 sessions as `claude agents --json --all` (background), and asks to trust its working directory unless

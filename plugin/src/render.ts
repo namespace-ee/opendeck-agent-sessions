@@ -49,12 +49,13 @@ export function wrap(text: string, width: number, lines: number): string[] {
 // larger than it reads. `fill`: a colour of its own, else the key's text colour.
 const fillAttr = (fill?: string) => (fill ? ` fill="${fill}"` : "");
 const background = (fill: string, rounded = true) => `<rect width="144" height="144"${rounded ? ` rx="16"` : ""} fill="${fill}"/>`;
+// The two rows sit symmetrically: their ink is as far from the top edge as from the bottom (in Liberation Sans).
 /** Top row: where (the environment's label). */
 const topRow = (text: string, fill?: string) => `<text x="72" y="27" font-size="19" font-weight="600" opacity="0.85"${fillAttr(fill)}>${esc(wrap(text, 12, 1)[0] ?? "")}</text>`;
 /** A line of the middle (a session's name), at `y`. */
 const middleLine = (text: string, y: number, fill?: string) => `<text x="72" y="${y}" font-size="21"${fillAttr(fill)}>${esc(text)}</text>`;
 /** Bottom row: the session's state, or the agent. */
-const bottomRow = (text: string, fill?: string) => `<text x="72" y="134" font-size="18" font-weight="700"${fillAttr(fill)}>${esc(wrap(text, 13, 1)[0] ?? "")}</text>`;
+const bottomRow = (text: string, fill?: string) => `<text x="72" y="130.5" font-size="18" font-weight="700"${fillAttr(fill)}>${esc(wrap(text, 13, 1)[0] ?? "")}</text>`;
 const toImage = (parts: string[], fill?: string) => {
 	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><g font-family="sans-serif" text-anchor="middle"${fillAttr(fill)}>${parts.join("")}</g></svg>`;
 	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
@@ -66,7 +67,8 @@ export function renderKey(v: KeyView): string {
 	const parts: string[] = [background(st.bg, v.state !== "empty")];
 	if (v.state !== "empty") {
 		parts.push(topRow(v.label ?? ""));
-		wrap(v.name ?? "", 11, 3).forEach((line, i) => parts.push(middleLine(line, 58 + i * 24)));
+		// Three lines sit evenly between the rows.
+		wrap(v.name ?? "", 11, 3).forEach((line, i) => parts.push(middleLine(line, 54 + i * 24)));
 		parts.push(bottomRow(st.label));
 	}
 	return toImage(parts, st.fg);
@@ -98,22 +100,22 @@ const HEALTH: Record<AgentHealth, { bg: string; text: string; icon: string; live
 	problem: { bg: STYLE.blocked.bg, text: STYLE.blocked.fg, icon: STYLE.blocked.fg, live: true },
 };
 
-/** Icon box: centred between the top row (text ends ≈ y 32) and the bottom row (text starts ≈ y 121). */
-const ICON = { x: 40, y: 44, size: 64 };
+/** Icon box: 96 × 64, centred on the key; an icon keeps its aspect ratio inside it. */
+const ICON = { x: 24, y: 40, width: 96, height: 64 };
 
 /** An SVG document (see core/svg.ts) placed in a box as a nested <svg>, at its own aspect ratio; undefined if it isn't
  *  one. */
-export function placeSvg(doc: string, x: number, y: number, size: number): string | undefined {
+export function placeSvg(doc: string, x: number, y: number, width: number, height: number): string | undefined {
 	const svg = readSvg(doc);
 	if (!svg) return undefined;
 	const paint = svg.paint.map(([k, v]) => ` ${k}="${esc(v)}"`).join("");
-	return `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="${esc(svg.viewBox)}" preserveAspectRatio="xMidYMid meet"${paint}>${svg.body}</svg>`;
+	return `<svg x="${x}" y="${y}" width="${width}" height="${height}" viewBox="${esc(svg.viewBox)}" preserveAspectRatio="xMidYMid meet"${paint}>${svg.body}</svg>`;
 }
 
 export function renderOverview(v: OverviewView): string {
 	const h = HEALTH[v.health ?? "offline"];
 	const parts = [background(h.bg)];
-	const icon = v.icon ? placeSvg(v.icon, ICON.x, ICON.y, ICON.size) : undefined;
+	const icon = v.icon ? placeSvg(v.icon, ICON.x, ICON.y, ICON.width, ICON.height) : undefined;
 	if (v.label === undefined) {
 		// In the session name's font, in offline's grey.
 		parts.push(middleLine("set up", 70, STYLE.offline.fg), middleLine("in settings", 94, STYLE.offline.fg));
