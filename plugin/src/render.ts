@@ -49,12 +49,14 @@ export function wrap(text: string, width: number, lines: number): string[] {
 // larger than it reads. `fill`: a colour of its own, else the key's text colour.
 const fillAttr = (fill?: string) => (fill ? ` fill="${fill}"` : "");
 const background = (fill: string, rounded = true) => `<rect width="144" height="144"${rounded ? ` rx="16"` : ""} fill="${fill}"/>`;
+// The two rows sit symmetrically: in OpenDeck's font (Liberation Sans, measured with resvg) the top row's tall letters
+// start 13.25 below the top edge and the bottom row's baseline is 13.25 above the bottom edge.
 /** Top row: where (the environment's label). */
 const topRow = (text: string, fill?: string) => `<text x="72" y="27" font-size="19" font-weight="600" opacity="0.85"${fillAttr(fill)}>${esc(wrap(text, 12, 1)[0] ?? "")}</text>`;
 /** A line of the middle (a session's name), at `y`. */
 const middleLine = (text: string, y: number, fill?: string) => `<text x="72" y="${y}" font-size="21"${fillAttr(fill)}>${esc(text)}</text>`;
 /** Bottom row: the session's state, or the agent. */
-const bottomRow = (text: string, fill?: string) => `<text x="72" y="134" font-size="18" font-weight="700"${fillAttr(fill)}>${esc(wrap(text, 13, 1)[0] ?? "")}</text>`;
+const bottomRow = (text: string, fill?: string) => `<text x="72" y="130.5" font-size="18" font-weight="700"${fillAttr(fill)}>${esc(wrap(text, 13, 1)[0] ?? "")}</text>`;
 const toImage = (parts: string[], fill?: string) => {
 	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><g font-family="sans-serif" text-anchor="middle"${fillAttr(fill)}>${parts.join("")}</g></svg>`;
 	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
@@ -66,7 +68,8 @@ export function renderKey(v: KeyView): string {
 	const parts: string[] = [background(st.bg, v.state !== "empty")];
 	if (v.state !== "empty") {
 		parts.push(topRow(v.label ?? ""));
-		wrap(v.name ?? "", 11, 3).forEach((line, i) => parts.push(middleLine(line, 58 + i * 24)));
+		// Three lines fill the space between the rows evenly (≈ 11 above, ≈ 11 below with descenders).
+		wrap(v.name ?? "", 11, 3).forEach((line, i) => parts.push(middleLine(line, 54 + i * 24)));
 		parts.push(bottomRow(st.label));
 	}
 	return toImage(parts, st.fg);
@@ -98,10 +101,10 @@ const HEALTH: Record<AgentHealth, { bg: string; text: string; icon: string; live
 	problem: { bg: STYLE.blocked.bg, text: STYLE.blocked.fg, icon: STYLE.blocked.fg, live: true },
 };
 
-/** Icon box: centred between the top row (text ends ≈ y 32) and the bottom row (text starts ≈ y 121), 3:2. Not square:
- *  an icon keeps its aspect ratio, so a square one is 64 × 64 and a wide logo gets up to 96 of width instead of being
- *  shrunk to fit 64. */
-const ICON = { x: 24, y: 44, width: 96, height: 64 };
+/** Icon box: centred on the key's centre (72, 72), 96 × 64, between the rows (the top row's baseline ≈ y 27, the bottom
+ *  row's tall letters from ≈ y 117). Not square: an icon keeps its aspect ratio, so a square one is 64 × 64 and a wide
+ *  logo gets up to 96 of width instead of being shrunk to fit 64. */
+const ICON = { x: 24, y: 40, width: 96, height: 64 };
 
 /** An SVG document (see core/svg.ts) placed in a box as a nested <svg>, at its own aspect ratio, centred; undefined if
  *  it isn't one. */

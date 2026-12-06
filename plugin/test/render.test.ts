@@ -47,7 +47,7 @@ test("a coloured custom icon keeps its colours while live; otherwise greyed, and
 test("icon box: between the rows, 64 high and 96 wide; the icon keeps its aspect ratio inside it", () => {
 	const wide = '<svg viewBox="0 0 167 97.5"><path fill="#4881F2" d="M0 0h167v97.5z"/></svg>';
 	const out = svg(renderOverview({ label: "local", agent: "Claude Code", icon: wide, health: "online" }));
-	assert.match(out, /<svg x="24" y="44" width="96" height="64" viewBox="0 0 167 97.5" preserveAspectRatio="xMidYMid meet">/);
+	assert.match(out, /<svg x="24" y="40" width="96" height="64" viewBox="0 0 167 97.5" preserveAspectRatio="xMidYMid meet">/);
 	assert.match(svg(renderOverview({ label: "local", agent: "Codex", icon: codex })), /width="96" height="64" viewBox="0 0 24 24"/, "a square icon: centred, 64 × 64");
 });
 
